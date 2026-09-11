@@ -1,0 +1,371 @@
+"""logic_core_node — Main brain: GPIO line sensors → PID → motor commands.
+
+Reads 5 digital GPIO pins from TCRT5000 line sensor module.
+Calculates weighted position, runs PID, publishes /cmd_pwm.
+Subscribes to /rfid_tag for intersection handling.
+Publishes /robot_state for monitoring.
+
+Requires: apt install python3-gpiod  (gpiod v1.x on Ubuntu 22.04)
+"""
+
+import json
+import time
+
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import String
+
+try:
+    import gpiod
+except ImportError:
+    gpiod = None
+
+
+# ─────────────────────────────────────────────────────────────
+#  PID Controller
+# ─────────────────────────────────────────────────────────────
+
+class PIDController:
+    """Discrete PID controller with anti-windup."""
+
+    def __init__(self, kp: float, ki: float, kd: float):
+        self.kp = kp
+        self.ki = ki
+        self.kd = kd
+        self._integral = 0.0
+        self._prev_error = 0.0
+
+    def compute(self, error: float, dt: float) -> float:
+        """Compute PID output.
+
+        Args:
+            error: Current error (setpoint - measurement).
+            dt:    Time step in seconds.
+
+        Returns:
+            Control output (unbounded, caller should clamp).
+        """
+        if dt <= 0:
+            return 0.0
+
+        # Proportional
+        p = self.kp * error
+
+        # Integral with anti-windup clamp
+        self._integral += error * dt
+        self._integral = max(-100.0, min(100.0, self._integral))
+        i = self.ki * self._integral
+
+        # Derivative
+        derivative = (error - self._prev_error) / dt
+        d = self.kd * derivative
+        self._prev_error = error
+
+        return p + i + d
+
+    def reset(self):
+        """Reset integral and derivative state."""
+        self._integral = 0.0
+        self._prev_error = 0.0
+
+
+# ─────────────────────────────────────────────────────────────
+#  Line Sensor Reader (GPIO)
+# ─────────────────────────────────────────────────────────────
+
+class LineSensor:
+    """Reads N digital GPIO pins for line detection.
+
+    Uses libgpiod v1 API (python3-gpiod from apt on Ubuntu 22.04).
+    """
+
+    def __init__(self, chip_name: str, pins: list, invert: bool = True):
+        """
+        Args:
+            chip_name: GPIO chip, e.g. 'gpiochip0' (Pi 4, Ubuntu 22.04)
+            pins:      List of GPIO pin numbers [leftmost, ..., rightmost]
+            invert:    If True, invert readings (TCRT5000: LOW = line detected)
+        """
+        if gpiod is None:
+            raise RuntimeError('gpiod not installed: apt install python3-gpiod')
+
+        self._invert = invert
+        self._chip = gpiod.Chip(chip_name)
+        self._lines = self._chip.get_lines(pins)
+        self._lines.request(consumer='agv_line_sensor', type=gpiod.LINE_REQ_DIR_IN)
+
+    def read(self) -> list:
+        """Read all sensor pins.
+
+        Returns:
+            List of int (0 or 1). 1 = line detected, 0 = no line.
+        """
+        raw = list(self._lines.get_values())
+        if self._invert:
+            return [1 - v for v in raw]
+        return raw
+
+    def close(self):
+        """Release GPIO resources."""
+        self._lines.release()
+        self._chip.close()
+
+
+# ─────────────────────────────────────────────────────────────
+#  Logic Core Node
+# ─────────────────────────────────────────────────────────────
+
+class LogicCoreNode(Node):
+    """Main control node: line following + intersection handling."""
+
+    # FSM States
+    IDLE            = 'IDLE'
+    FOLLOWING_LINE  = 'FOLLOWING_LINE'
+    AT_INTERSECTION = 'AT_INTERSECTION'
+    TURNING         = 'TURNING'
+    STOPPED         = 'STOPPED'
+
+    def __init__(self):
+        super().__init__('logic_core')
+
+        # ── Parameters ────────────────────────────────────────
+        self.declare_parameter('kp', 30.0)
+        self.declare_parameter('ki', 0.0)
+        self.declare_parameter('kd', 10.0)
+        self.declare_parameter('base_speed', 40)
+        self.declare_parameter('gpio_pins', [17, 27, 22, 23, 24])
+        self.declare_parameter('gpio_chip', 'gpiochip0')
+        self.declare_parameter('invert_sensors', True)
+        self.declare_parameter('sensor_weights', [-2.0, -1.0, 0.0, 1.0, 2.0])
+        self.declare_parameter('loop_rate', 50.0)
+        self.declare_parameter('turn_speed', 45)
+        self.declare_parameter('turn_duration', 0.8)
+
+        # Read params
+        kp           = self.get_parameter('kp').value
+        ki           = self.get_parameter('ki').value
+        kd           = self.get_parameter('kd').value
+        self._base_speed   = self.get_parameter('base_speed').value
+        gpio_pins    = self.get_parameter('gpio_pins').value
+        gpio_chip    = self.get_parameter('gpio_chip').value
+        invert       = self.get_parameter('invert_sensors').value
+        self._weights      = self.get_parameter('sensor_weights').value
+        loop_rate    = self.get_parameter('loop_rate').value
+        self._turn_speed   = self.get_parameter('turn_speed').value
+        self._turn_duration = self.get_parameter('turn_duration').value
+
+        # ── PID ────────────────────────────────────────────────
+        self._pid = PIDController(kp, ki, kd)
+
+        # ── Line Sensor ────────────────────────────────────────
+        self._sensor = LineSensor(gpio_chip, gpio_pins, invert)
+
+        # ── State Machine ──────────────────────────────────────
+        self._state = self.IDLE
+        self._last_rfid_tag = ''
+        self._turn_start = 0.0
+        self._turn_dir = 0       # -1=left, +1=right
+        self._lost_line_time = 0.0  # Track when line was lost
+
+        # ── Publishers ─────────────────────────────────────────
+        self._pub_cmd   = self.create_publisher(String, '/cmd_pwm', 10)
+        self._pub_state = self.create_publisher(String, '/robot_state', 10)
+
+        # ── Subscribers ────────────────────────────────────────
+        self.create_subscription(String, '/rfid_tag', self._on_rfid, 10)
+
+        # ── Control Loop ───────────────────────────────────────
+        self._last_time = time.monotonic()
+        self.create_timer(1.0 / loop_rate, self._control_loop)
+
+        self.get_logger().info(
+            f'Logic core ready (PID: {kp}/{ki}/{kd}, '
+            f'base_speed={self._base_speed}, rate={loop_rate}Hz, '
+            f'GPIO={gpio_pins} on {gpio_chip})'
+        )
+
+    # ── Motor Commands ────────────────────────────────────────
+
+    def _cmd(self, left: int, right: int):
+        """Publish motor command, clamped to [-100, 100]."""
+        left  = max(-100, min(100, left))
+        right = max(-100, min(100, right))
+        msg = String()
+        msg.data = json.dumps({'left': left, 'right': right})
+        self._pub_cmd.publish(msg)
+
+    def _publish_state(self, sensors: list, position, pid_out: float):
+        """Publish robot state for dashboard/debugging."""
+        msg = String()
+        msg.data = json.dumps({
+            'state': self._state,
+            'sensors': sensors,
+            'position': round(position, 3) if position is not None else None,
+            'pid_output': round(pid_out, 2),
+            'base_speed': self._base_speed,
+            'last_rfid': self._last_rfid_tag,
+            'ts': time.time(),
+        })
+        self._pub_state.publish(msg)
+
+    # ── Sensor Processing ─────────────────────────────────────
+
+    def _calc_position(self, sensors: list):
+        """Weighted average position from binary sensor array.
+
+        Returns:
+            float in [-2.0, 2.0] if line detected, None otherwise.
+        """
+        active_sum = sum(sensors)
+        if active_sum == 0:
+            return None  # No line detected
+
+        weighted = sum(s * w for s, w in zip(sensors, self._weights))
+        return weighted / active_sum
+
+    def _is_intersection(self, sensors: list) -> bool:
+        """Detect intersection: 4+ sensors active = crossing."""
+        return sum(sensors) >= 4
+
+    # ── Control Loop ──────────────────────────────────────────
+
+    def _control_loop(self):
+        """Main loop running at loop_rate Hz."""
+        now = time.monotonic()
+        dt = now - self._last_time
+        self._last_time = now
+
+        sensors = self._sensor.read()
+
+        # ── IDLE / STOPPED: do nothing ────────────────────────
+        if self._state in (self.IDLE, self.STOPPED):
+            self._cmd(0, 0)
+            self._publish_state(sensors, 0.0, 0.0)
+            return
+
+        # ── TURNING: blind turn for fixed duration ────────────
+        if self._state == self.TURNING:
+            elapsed = now - self._turn_start
+            if elapsed < self._turn_duration:
+                spd = self._turn_speed
+                if self._turn_dir < 0:   # Turn left
+                    self._cmd(-spd, spd)
+                else:                     # Turn right
+                    self._cmd(spd, -spd)
+            else:
+                # Done turning → resume following
+                self._state = self.FOLLOWING_LINE
+                self._pid.reset()
+                self.get_logger().info('Turn complete → FOLLOWING_LINE')
+            self._publish_state(sensors, 0.0, 0.0)
+            return
+
+        # ── AT_INTERSECTION: wait for RFID or timeout ─────────
+        if self._state == self.AT_INTERSECTION:
+            # Creep forward slowly to cross the intersection
+            self._cmd(int(self._base_speed * 0.5), int(self._base_speed * 0.5))
+            self._publish_state(sensors, 0.0, 0.0)
+            # If no RFID after 1 second, just go straight
+            if now - self._intersection_time > 1.0:
+                self.get_logger().info('No RFID at intersection → go straight')
+                self._state = self.FOLLOWING_LINE
+                self._pid.reset()
+            return
+
+        # ── FOLLOWING_LINE: PID control ───────────────────────
+        if self._state == self.FOLLOWING_LINE:
+            # Check for intersection
+            if self._is_intersection(sensors):
+                self._state = self.AT_INTERSECTION
+                self._intersection_time = now
+                self.get_logger().info('Intersection detected!')
+                self._publish_state(sensors, 0.0, 0.0)
+                return
+
+            position = self._calc_position(sensors)
+
+            if position is None:
+                # Line lost — stop and wait briefly
+                if self._lost_line_time == 0.0:
+                    self._lost_line_time = now
+                    self.get_logger().warn('Line lost!')
+                # Stop after 0.5s of lost line
+                if now - self._lost_line_time > 0.5:
+                    self._cmd(0, 0)
+                # Else: coast on last command (brief glitch tolerance)
+                self._publish_state(sensors, 0.0, 0.0)
+                return
+            else:
+                self._lost_line_time = 0.0  # Reset lost timer
+
+            # PID
+            error = 0.0 - position   # Target = center (0.0)
+            pid_output = self._pid.compute(error, dt)
+
+            left  = int(self._base_speed + pid_output)
+            right = int(self._base_speed - pid_output)
+
+            self._cmd(left, right)
+            self._publish_state(sensors, position, pid_output)
+
+    # ── RFID Handler ──────────────────────────────────────────
+
+    def _on_rfid(self, msg: String):
+        """Handle RFID tag at intersection."""
+        tag = msg.data
+        self._last_rfid_tag = tag
+        self.get_logger().info(f'RFID tag: {tag} (state={self._state})')
+
+        if self._state == self.AT_INTERSECTION:
+            # TODO: Replace with route table lookup
+            # For proto: just log and go straight
+            self.get_logger().info(f'Tag {tag} → go straight (proto default)')
+            self._state = self.FOLLOWING_LINE
+            self._pid.reset()
+
+    # ── Public Control API ────────────────────────────────────
+
+    def start(self):
+        """Start line following."""
+        self._state = self.FOLLOWING_LINE
+        self._pid.reset()
+        self._lost_line_time = 0.0
+        self.get_logger().info('▶ Started line following')
+
+    def stop(self):
+        """Stop robot."""
+        self._state = self.STOPPED
+        self._cmd(0, 0)
+        self.get_logger().info('■ Stopped')
+
+    def turn(self, direction: int):
+        """Initiate a turn. direction: -1=left, +1=right."""
+        self._state = self.TURNING
+        self._turn_dir = direction
+        self._turn_start = time.monotonic()
+        self.get_logger().info(f'↻ Turning {"left" if direction < 0 else "right"}')
+
+    # ── Cleanup ───────────────────────────────────────────────
+
+    def destroy_node(self):
+        self._cmd(0, 0)
+        self._sensor.close()
+        super().destroy_node()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = LogicCoreNode()
+    # Auto-start line following for proto phase
+    node.start()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

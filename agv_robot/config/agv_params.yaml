@@ -1,0 +1,41 @@
+# =============================================================
+#  AGV Robot Parameters - Proto Phase
+#  Chỉnh các thông số này thay vì sửa code
+# =============================================================
+
+logic_core:
+  ros__parameters:
+    # --- PID Gains (tinh chỉnh trên sa bàn) ---
+    kp: 30.0
+    ki: 0.0
+    kd: 10.0
+
+    # --- Motor ---
+    base_speed: 40          # Tốc độ cơ bản (0-100)
+
+    # --- Line Sensor GPIO ---
+    # Thứ tự: trái ngoài → phải ngoài
+    gpio_pins: [17, 27, 22, 23, 24]
+    gpio_chip: "gpiochip0"  # Pi 4 Ubuntu 22.04: gpiochip0
+    invert_sensors: true     # true = TCRT5000 LOW khi thấy line
+    sensor_weights: [-2.0, -1.0, 0.0, 1.0, 2.0]
+
+    # --- Control Loop ---
+    loop_rate: 50.0         # Hz
+
+    # --- Turn ---
+    turn_speed: 45
+    turn_duration: 0.8      # giây
+
+motor_control:
+  ros__parameters:
+    i2c_bus: 1
+    i2c_addr: 64            # 0x40
+    pwm_freq: 1000          # Hz
+    timeout_ms: 500         # Safety timeout
+
+rfid_node:
+  ros__parameters:
+    serial_port: "/dev/ttyAMA2"   # Kiểm tra lại bằng: ls /dev/ttyAMA*
+    baudrate: 9600
+    debounce_sec: 2.0
