@@ -1,60 +1,57 @@
-# AGV Robot - Codebase Context Summary
-*Lưu ý cho AI: Đọc file này để hiểu nhanh cấu trúc và logic của package `agv_robot` mà không cần đọc toàn bộ mã nguồn.*
+# TÓM TẮT NGỮ CẢNH DỰ ÁN (CONTEXT CHO AI)
 
-## 1. Thông tin chung
-- **Hệ điều hành / Framework**: Ubuntu 22.04 LTS / ROS 2 Humble.
-- **Ngôn ngữ**: Python 3 (`rclpy`).
-- **Phần cứng**: Raspberry Pi 4, Waveshare Motor Driver HAT (I2C), TCRT5000 5-channel line sensor (Digital GPIO), RDM6300 RFID reader (UART).
+Dự án: **Hệ thống điều khiển Robot AGV Dò Line & RFID (ROS 2 Humble)**
+Phiên bản: Proto Phase (Python)
 
-## 2. Cấu trúc Package (`agv_robot/`)
-Package tuân theo chuẩn ROS 2 Python package:
-```text
-agv_robot/
-├── package.xml                 # Khai báo dependencies (rclpy, std_msgs)
-├── setup.py                    # Build script, entry points, data files (launch, config)
-├── setup.cfg                   # Cấu hình thư mục cài đặt script ($base/lib)
-├── config/
-│   └── agv_params.yaml         # File chứa toàn bộ parameters (PID, GPIO, UART, I2C...)
-├── launch/
-│   └── agv_launch.py           # Launch file khởi chạy 3 node cùng lúc
-└── agv_robot/                  # Chứa logic code chính
-    ├── lib/
-    │   ├── pca9685.py          # Driver I2C cấp thấp cho chip PCA9685
-    │   └── motor_hat.py        # Wrapper điều khiển động cơ Waveshare (dùng pca9685.py)
-    ├── motor_control_node.py   # Node: Nhận lệnh /cmd_pwm -> điều khiển I2C Motor HAT
-    ├── logic_core_node.py      # Node: Não bộ (Đọc GPIO line -> PID -> /cmd_pwm)
-    └── rfid_node.py            # Node: Đọc UART RDM6300 -> parse -> /rfid_tag
-```
+## 1. Kiến trúc Hệ thống (Hardware & OS)
+- **Board điều khiển:** Raspberry Pi 4 (4GB RAM)
+- **OS:** Ubuntu Server 22.04.5 LTS (64-bit)
+- **Framework:** ROS 2 Humble (Python `rclpy`)
+- **Tài khoản SSH:** `nckh` (Thư mục gốc: `/home/nckh/agv_ws`)
+- **Phần cứng kết nối:**
+  - **Waveshare Motor Driver HAT (PCA9685 + TB6612FNG):** Giao tiếp qua I2C (Bus 1, Địa chỉ `0x40`). Thư viện điều khiển: `smbus2`.
+  - **Cảm biến dò line (5 mắt TCRT5000 Digital):** Nối trực tiếp vào GPIO Pi. Cổng: `[17, 27, 22, 23, 24]` (Trái qua phải). Thư viện điều khiển: `gpiod` (v1 API).
+  - **Module đọc RFID (RDM6300 125kHz):** Nối vào Serial UART chân GPIO 14 (TX), 15 (RX). Cổng `/dev/serial0` ở tốc độ 9600 baud. Thư viện điều khiển: `pyserial`. (Đã disable linux serial console trong `cmdline.txt`).
 
-## 3. Chi tiết các Node & Topics
-### 3.1. `motor_control_node` (Motor Control)
-- **Subscribe**: `/cmd_pwm` (`std_msgs/String` - JSON format: `{"left": int, "right": int}`, giá trị từ -100 đến 100).
-- **Logic**: Nhận JSON, parse tốc độ left/right, gọi thư viện `MotorHAT` để gửi lệnh I2C (Bus 1, Addr 0x40). Có cơ chế an toàn: nếu không nhận message trong 500ms -> tự động dừng động cơ.
+## 2. Cấu trúc Code (ROS 2 Package: `agv_robot`)
+Package gồm 4 Node chính chạy song song và giao tiếp qua ROS 2 Topics:
 
-### 3.2. `logic_core_node` (Brain / Line Follower)
-- **Subscribe**: `/rfid_tag` (`std_msgs/String`).
-- **Publish**:
-  - `/cmd_pwm` (Lệnh điều khiển motor).
-  - `/robot_state` (JSON: Trạng thái FSM, giá trị cảm biến, PID, vị trí).
-- **Logic**:
-  - Dùng `gpiod` đọc 5 chân digital của cảm biến vạch (TCRT5000).
-  - Tính vị trí trung bình có trọng số (weighted position) từ 5 mắt.
-  - Sử dụng PID Controller (Kp, Ki, Kd từ YAML) tính sai số và xuất giá trị bù cho động cơ.
-  - Vận hành bằng FSM (Finite State Machine) gồm các state: `IDLE`, `FOLLOWING_LINE`, `AT_INTERSECTION`, `TURNING`, `STOPPED`.
-  - Khi gặp giao lộ (4+ sensor kích hoạt), chuyển sang `AT_INTERSECTION`, đợi đọc thẻ RFID để quyết định hướng đi.
+1. **`motor_control` (`motor_control_node.py`):**
+   - Đăng ký nhận topic `/cmd_pwm` (String dạng JSON: `{"left": int, "right": int}`).
+   - Ghi lệnh qua I2C xuống Motor HAT. Có cơ chế an toàn: tự dừng sau 500ms nếu mất tín hiệu.
+   - Hỗ trợ đổi chiều motor qua tham số `swap_motors`, `invert_left`, `invert_right`.
 
-### 3.3. `rfid_node` (RFID Reader)
-- **Publish**: `/rfid_tag` (`std_msgs/String`).
-- **Logic**: Mở cổng serial (`/dev/ttyAMA2`, 9600 baud), liên tục (100Hz) đọc và phân tích gói tin 125kHz từ RDM6300 (format STX + Data + Checksum + ETX). Validate checksum và publish mã thẻ (Hex 8 ký tự). Có cơ chế debounce (tránh publish liên tục cùng 1 thẻ trong 2 giây).
+2. **`logic_core` (`logic_core_node.py`):**
+   - Đọc 5 cảm biến line 50 lần/s. Chạy thuật toán PID (`kp`, `ki`, `kd`) tính toán sai số.
+   - Đăng ký topic `/rfid_tag` và `/robot_cmd`.
+   - Quản lý trạng thái State Machine: `IDLE` -> `FOLLOWING_LINE` -> `TURNING` (khi quét được thẻ ngã tư) -> `STOPPED`.
 
-## 4. Tham số cấu hình chính (`config/agv_params.yaml`)
-Toàn bộ hành vi của robot được chỉnh qua file này mà không cần sửa code:
-- **PID**: `kp` (30.0), `ki` (0.0), `kd` (10.0), `base_speed` (40).
-- **GPIO Pins**: `[17, 27, 22, 23, 24]` (TCRT5000 từ trái sang phải), Chip: `gpiochip0`.
-- **I2C**: Bus 1, Addr 0x40 (64), PWM Freq 1000Hz.
-- **UART**: `/dev/ttyAMA2`, 9600 baud, Debounce 2.0s.
+3. **`rfid_node` (`rfid_node.py`):**
+   - Đọc UART quét buffer của module RDM6300.
+   - Khi quét được thẻ (STX + 10 Hex + Checksum + ETX), publish mã thẻ lên topic `/rfid_tag`. Có cooldown chống quét lặp.
 
-## 5. Quy trình Build & Run
-1. `colcon build --packages-select agv_robot`
-2. `source install/setup.bash`
-3. `ros2 launch agv_robot agv_launch.py`
+4. **`web_bridge` (`web_bridge_node.py`):**
+   - Host một Web Dashboard trực tiếp trên port 8080.
+   - Cung cấp giao diện Mobile-first:
+     - Nút Manual / Auto (dò line).
+     - Bàn phím điều hướng D-pad (điều khiển xe thủ công).
+     - Thanh chỉnh tốc độ (Speed Slider).
+     - Hiển thị realtime 5 cảm biến line, ID thẻ RFID, và trạng thái xe.
+   - Bắn lệnh qua topic `/robot_cmd` và `/cmd_pwm`.
+
+## 3. Cấu hình & Tham số (agv_params.yaml)
+Nằm tại `config/agv_params.yaml`. Chứa toàn bộ hằng số như PID gains (`kp`, `ki`, `kd`), `base_speed`, `turn_duration`, mảng `gpio_pins`, `i2c_addr`. Không cần sửa code để tuning robot, chỉ cần đổi tham số trong này và build lại.
+
+## 4. Trạng thái Triển khai (Deployment)
+- **Tự động chạy (Auto-start):** Đã cấu hình chạy ngầm bằng `systemd`. Tên service: `agv_robot.service`.
+- **Hành vi:** Ngay khi cấp nguồn, Pi boot xong là Web server ở port 8080 tự động bật, robot nằm chờ ở trạng thái `IDLE`.
+- **Lệnh hữu ích trên Pi:**
+  - Build code: `cd ~/agv_ws && colcon build --packages-select agv_robot`
+  - Khởi động lại service tự động: `sudo systemctl restart agv_robot.service`
+  - Xem log hoạt động realtime: `journalctl -u agv_robot -f`
+
+## 5. Danh sách thư viện Python yêu cầu
+- `rclpy`, `std_msgs` (từ ROS 2)
+- `python3-libgpiod` (Cài bằng apt)
+- `smbus2` (Cài bằng pip)
+- `pyserial` (Cài bằng apt `python3-serial`)

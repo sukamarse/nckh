@@ -32,4 +32,11 @@ def generate_launch_description():
             parameters=[params_file],
             output='screen',
         ),
+        Node(
+            package='agv_robot',
+            executable='web_bridge',
+            name='web_bridge',
+            parameters=[params_file],
+            output='screen',
+        ),
     ])

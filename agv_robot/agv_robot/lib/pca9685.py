@@ -101,9 +101,9 @@ class PCA9685:
             self.set_pwm(channel, 0, 4096)   # Full OFF
 
     def stop_all(self):
-        """Turn off all 16 channels."""
+        """Turn off all 16 channels (clears full-ON, sets full-OFF)."""
         self._bus.write_i2c_block_data(
-            self._addr, ALL_LED_ON_L, [0, 0, 0, 0]
+            self._addr, ALL_LED_ON_L, [0, 0, 0, 0x10]  # full-OFF bit
         )
 
     def close(self):
@@ -114,7 +114,7 @@ class PCA9685:
     # ── Private ───────────────────────────────────────────────
 
     def _reset(self):
-        self._write(MODE1, ALLCALL)
+        self._write(MODE1, ALLCALL | AI)  # Enable auto-increment from the start
         self._write(MODE2, 0x04)   # Totem-pole outputs
         time.sleep(0.005)
 

@@ -1,0 +1,12 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+*.class
+*.so
+build/
+install/
+log/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

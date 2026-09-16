@@ -33,9 +33,16 @@ motor_control:
     i2c_addr: 64            # 0x40
     pwm_freq: 1000          # Hz
     timeout_ms: 500         # Safety timeout
+    invert_left: false      # Đảo chiều motor trái (đổi true nếu quay ngược)
+    invert_right: false     # Đảo chiều motor phải (đổi true nếu quay ngược)
+    swap_motors: true       # Đổi true nếu bánh trái/phải bị ngược (làm robot rẽ sai hướng)
 
 rfid_node:
   ros__parameters:
-    serial_port: "/dev/ttyAMA2"   # Kiểm tra lại bằng: ls /dev/ttyAMA*
+    serial_port: "/dev/serial0"   # Kiểm tra lại bằng: ls /dev/serial*
     baudrate: 9600
     debounce_sec: 2.0
+
+web_bridge:
+  ros__parameters:
+    web_port: 8080              # Mở trình duyệt: http://<IP Pi>:8080

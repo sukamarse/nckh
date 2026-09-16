@@ -26,6 +26,7 @@ setup(
             'motor_control = agv_robot.motor_control_node:main',
             'logic_core = agv_robot.logic_core_node:main',
             'rfid_node = agv_robot.rfid_node:main',
+            'web_bridge = agv_robot.web_bridge_node:main',
         ],
     },
 )

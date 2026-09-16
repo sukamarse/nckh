@@ -166,6 +166,8 @@ class LogicCoreNode(Node):
         self._turn_start = 0.0
         self._turn_dir = 0       # -1=left, +1=right
         self._lost_line_time = 0.0  # Track when line was lost
+        self._intersection_time = 0.0
+        self._intersection_cooldown = 0.0  # Prevent re-trigger after leaving intersection
 
         # ── Publishers ─────────────────────────────────────────
         self._pub_cmd   = self.create_publisher(String, '/cmd_pwm', 10)
@@ -173,6 +175,7 @@ class LogicCoreNode(Node):
 
         # ── Subscribers ────────────────────────────────────────
         self.create_subscription(String, '/rfid_tag', self._on_rfid, 10)
+        self.create_subscription(String, '/robot_cmd', self._on_robot_cmd, 10)
 
         # ── Control Loop ───────────────────────────────────────
         self._last_time = time.monotonic()
@@ -270,12 +273,13 @@ class LogicCoreNode(Node):
                 self.get_logger().info('No RFID at intersection → go straight')
                 self._state = self.FOLLOWING_LINE
                 self._pid.reset()
+                self._intersection_cooldown = now
             return
 
         # ── FOLLOWING_LINE: PID control ───────────────────────
         if self._state == self.FOLLOWING_LINE:
-            # Check for intersection
-            if self._is_intersection(sensors):
+            # Check for intersection (with cooldown to prevent re-trigger)
+            if self._is_intersection(sensors) and (now - self._intersection_cooldown > 1.0):
                 self._state = self.AT_INTERSECTION
                 self._intersection_time = now
                 self.get_logger().info('Intersection detected!')
@@ -299,7 +303,7 @@ class LogicCoreNode(Node):
                 self._lost_line_time = 0.0  # Reset lost timer
 
             # PID
-            error = 0.0 - position   # Target = center (0.0)
+            error = position   # Positive position (line right) → steer right
             pid_output = self._pid.compute(error, dt)
 
             left  = int(self._base_speed + pid_output)
@@ -322,6 +326,7 @@ class LogicCoreNode(Node):
             self.get_logger().info(f'Tag {tag} → go straight (proto default)')
             self._state = self.FOLLOWING_LINE
             self._pid.reset()
+            self._intersection_cooldown = time.monotonic()
 
     # ── Public Control API ────────────────────────────────────
 
@@ -345,6 +350,22 @@ class LogicCoreNode(Node):
         self._turn_start = time.monotonic()
         self.get_logger().info(f'↻ Turning {"left" if direction < 0 else "right"}')
 
+    # ── Web Command Handler ───────────────────────────────────
+
+    def _on_robot_cmd(self, msg: String):
+        """Handle commands from web bridge: start, stop, left, right."""
+        cmd = msg.data.strip().lower()
+        if cmd == 'start':
+            self.start()
+        elif cmd == 'stop':
+            self.stop()
+        elif cmd == 'left':
+            self.turn(-1)
+        elif cmd == 'right':
+            self.turn(1)
+        else:
+            self.get_logger().warn(f'Unknown robot_cmd: {cmd}')
+
     # ── Cleanup ───────────────────────────────────────────────
 
     def destroy_node(self):
@@ -356,8 +377,7 @@ class LogicCoreNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = LogicCoreNode()
-    # Auto-start line following for proto phase
-    node.start()
+    # Don't auto-start — let web_bridge or /robot_cmd control start/stop
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

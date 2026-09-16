@@ -26,9 +26,11 @@ class MotorHAT:
     Speed range: -100 (full reverse) to +100 (full forward).
     """
 
-    def __init__(self, bus: int = 1, addr: int = 0x40, pwm_freq: int = 1000):
+    def __init__(self, bus: int = 1, addr: int = 0x40, pwm_freq: int = 1000,
+                 invert_left: bool = False, invert_right: bool = False):
         self._pwm = PCA9685(bus, addr)
         self._pwm.set_pwm_freq(pwm_freq)
+        self._invert = {'A': invert_left, 'B': invert_right}
 
     def set_motor(self, motor: str, speed: int):
         """Set individual motor channel speed.
@@ -39,6 +41,8 @@ class MotorHAT:
         """
         ch = _CHANNELS[motor]
         speed = max(-100, min(100, speed))
+        if self._invert.get(motor, False):
+            speed = -speed
 
         if speed > 0:
             self._pwm.set_level(ch['in1'], False)

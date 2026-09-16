@@ -26,15 +26,22 @@ class MotorControlNode(Node):
         self.declare_parameter('i2c_addr', 0x40)
         self.declare_parameter('pwm_freq', 1000)
         self.declare_parameter('timeout_ms', 500)
+        self.declare_parameter('invert_left', False)
+        self.declare_parameter('invert_right', False)
+        self.declare_parameter('swap_motors', False)
 
         bus  = self.get_parameter('i2c_bus').value
         addr = self.get_parameter('i2c_addr').value
         freq = self.get_parameter('pwm_freq').value
         self._timeout = self.get_parameter('timeout_ms').value / 1000.0
+        inv_l = self.get_parameter('invert_left').value
+        inv_r = self.get_parameter('invert_right').value
+        self._swap = self.get_parameter('swap_motors').value
 
         # ── Hardware ──────────────────────────────────────────
-        self._hat = MotorHAT(bus, addr, freq)
+        self._hat = MotorHAT(bus, addr, freq, invert_left=inv_l, invert_right=inv_r)
         self._last_cmd_time = time.time()
+        self._is_stopped = False
 
         # ── ROS Interfaces ────────────────────────────────────
         self.create_subscription(String, '/cmd_pwm', self._on_cmd, 10)
@@ -51,15 +58,20 @@ class MotorControlNode(Node):
             data = json.loads(msg.data)
             left  = int(data.get('left', 0))
             right = int(data.get('right', 0))
+            if self._swap:
+                left, right = right, left
             self._hat.set_motors(left, right)
             self._last_cmd_time = time.time()
+            self._is_stopped = False
         except (json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
             self.get_logger().warn(f'Invalid /cmd_pwm payload: {e}')
 
     def _check_timeout(self):
-        """Safety: stop motors if no command received recently."""
+        """Safety: stop motors if no command received recently (once only)."""
         if time.time() - self._last_cmd_time > self._timeout:
-            self._hat.stop()
+            if not self._is_stopped:
+                self._hat.stop()
+                self._is_stopped = True
 
     def destroy_node(self):
         self.get_logger().info('Shutting down motor control...')

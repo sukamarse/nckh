@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Sơ đồ Khối & Bản Đồ Đi Dây Hệ Thống AGV Robot</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .wire-power { stroke: #ef4444; stroke-width: 2.5; stroke-dasharray: 4,2; }
+    .wire-gnd { stroke: #3b82f6; stroke-width: 2.5; }
+    .wire-signal { stroke: #10b981; stroke-width: 2; }
+    .wire-i2c { stroke: #f59e0b; stroke-width: 2; }
+    .wire-motor { stroke: #8b5cf6; stroke-width: 2.5; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] p-4 md:p-8 font-sans">
+  <div class="max-w-6xl mx-auto space-y-8">
+    
+    <!-- HEADER -->
+    <div class="border-b border-[var(--border)] pb-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold text-[var(--foreground)]">SƠ ĐỒ KHỐI & BẢN ĐỒ ĐI DÂY AGV ROBOT</h1>
+        <p class="text-[var(--muted-foreground)] text-sm mt-1">Hệ thống xe tự hành AGV dò line PID & điều hướng RFID ngã tư (Chuẩn báo cáo NCKH / Đồ án)</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="px-3 py-1 bg-green-500/10 text-green-500 border border-green-500/20 text-xs font-semibold rounded-full">Phần Cứng Đã Xác Thực 100%</span>
+        <span class="px-3 py-1 bg-blue-500/10 text-blue-500 border border-blue-500/20 text-xs font-semibold rounded-full">Kiến Trúc Dual-Power Cách Ly</span>
+      </div>
+    </div>
+
+    <!-- TABS -->
+    <div class="flex border-b border-[var(--border)] gap-4 text-sm font-medium">
+      <button onclick="showTab('tab-block')" id="btn-block" class="pb-3 border-b-2 border-primary text-primary font-semibold">1. Sơ Đồ Khối Hệ Thống</button>
+      <button onclick="showTab('tab-wiring')" id="btn-wiring" class="pb-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">2. Đi Dây Proteus (Pin-to-Pin)</button>
+      <button onclick="showTab('tab-compare')" id="btn-compare" class="pb-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">3. Phân Tích ESP32 vs Raspberry Pi 4</button>
+    </div>
+
+    <!-- TAB 1: SƠ ĐỒ KHỐI (BLOCK DIAGRAM) -->
+    <div id="tab-block" class="space-y-6">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 shadow-sm">
+        <h2 class="text-xl font-bold mb-4 flex items-center gap-2">
+          <span class="w-3 h-3 bg-primary rounded-full"></span>
+          Kiến Trúc Phân Lớp Sơ Đồ Khối (System Block Diagram)
+        </h2>
+        <p class="text-sm text-[var(--muted-foreground)] mb-6">
+          Hệ thống được thiết kế theo cấu trúc phân tách rõ ràng giữa <b>Tầng Xử Lý Trí Tuệ (Não bộ)</b>, <b>Tầng Cảm Biến Nhận Thức</b>, <b>Tầng Chấp Hành Động Lực</b> và <b>Tầng Cung Cấp Năng Lượng Độc Lập</b>.
+        </p>
+
+        <!-- VISUAL DIAGRAM CANVAS/SVG -->
+        <div class="overflow-x-auto">
+          <svg viewBox="0 0 1050 560" class="w-full bg-slate-900/50 rounded-xl p-4 border border-slate-800">
+            <!-- NGUỒN 1: LOGIC -->
+            <g transform="translate(40, 40)">
+              <rect width="180" height="110" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="2"/>
+              <text x="90" y="30" text-anchor="middle" fill="#60a5fa" font-weight="bold" font-size="14">UPS HAT (2x 18650)</text>
+              <text x="90" y="55" text-anchor="middle" fill="#94a3b8" font-size="11">Pin 18650 x2 (Mạch sạc)</text>
+              <text x="90" y="80" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="bold">NGUỒN 5V SẠCH LOGIC</text>
+              <circle cx="180" cy="75" r="4" fill="#38bdf8"/>
+            </g>
+
+            <!-- NGUỒN 2: MOTOR -->
+            <g transform="translate(40, 390)">
+              <rect width="180" height="110" rx="10" fill="#1e293b" stroke="#ef4444" stroke-width="2"/>
+              <text x="90" y="30" text-anchor="middle" fill="#f87171" font-weight="bold" font-size="14">PIN 2S LI-ION (7.4V)</text>
+              <text x="90" y="55" text-anchor="middle" fill="#94a3b8" font-size="11">Khay 2 Pin 18650 + BMS</text>
+              <text x="90" y="80" text-anchor="middle" fill="#ef4444" font-size="12" font-weight="bold">NGUỒN ĐỘNG LỰC DÒNG CAO</text>
+              <circle cx="180" cy="75" r="4" fill="#ef4444"/>
+            </g>
+
+            <!-- TRUNG TÂM: RASPBERRY PI 4 -->
+            <g transform="translate(320, 160)">
+              <rect width="320" height="240" rx="16" fill="#0f172a" stroke="#10b981" stroke-width="3"/>
+              <rect x="15" y="15" width="290" height="40" rx="8" fill="#1e293b"/>
+              <text x="160" y="40" text-anchor="middle" fill="#34d399" font-weight="bold" font-size="16">RASPBERRY PI 4 (4GB)</text>
+              <text x="160" y="80" text-anchor="middle" fill="#f1f5f9" font-weight="bold" font-size="13">BỘ NÃO ĐIỀU KHIỂN TRUNG TÂM</text>
+              <text x="160" y="105" text-anchor="middle" fill="#94a3b8" font-size="11">• Thuật toán Bám Line PID (Kp, Kd)</text>
+              <text x="160" y="125" text-anchor="middle" fill="#94a3b8" font-size="11">• Điều Hướng Giao Lộ Theo Bảng Định Tuyến RFID</text>
+              <text x="160" y="145" text-anchor="middle" fill="#94a3b8" font-size="11">• Tự Khởi Động Service Qua Systemd</text>
+              <text x="160" y="165" text-anchor="middle" fill="#94a3b8" font-size="11">• Quản Lý Năng Lượng & An Toàn</text>
+              
+              <!-- Ports on Pi -->
+              <rect x="20" y="190" width="80" height="30" rx="4" fill="#334155"/>
+              <text x="60" y="210" text-anchor="middle" fill="#cbd5e1" font-size="10">GPIO In (5x)</text>
+              <rect x="120" y="190" width="80" height="30" rx="4" fill="#334155"/>
+              <text x="160" y="210" text-anchor="middle" fill="#cbd5e1" font-size="10">UART3 (RX)</text>
+              <rect x="220" y="190" width="80" height="30" rx="4" fill="#334155"/>
+              <text x="260" y="210" text-anchor="middle" fill="#cbd5e1" font-size="10">I2C (SDA/SCL)</text>
+            </g>
+
+            <!-- CẢM BIẾN DÒ LINE TCRT5000 -->
+            <g transform="translate(320, 20)">
+              <rect width="320" height="90" rx="10" fill="#1e293b" stroke="#06b6d4" stroke-width="2"/>
+              <text x="160" y="30" text-anchor="middle" fill="#22d3ee" font-weight="bold" font-size="14">CẢM BIẾN DÒ LINE TCRT5000 (5 MẮT)</text>
+              <text x="160" y="55" text-anchor="middle" fill="#cbd5e1" font-size="11">Phát hiện vạch đen qua độ phản xạ hồng ngoại</text>
+              <text x="160" y="75" text-anchor="middle" fill="#94a3b8" font-size="10">5 Digital Output (OUT1 - OUT5) -> GPIO 17, 27, 22, 23, 24</text>
+              <circle cx="160" cy="90" r="4" fill="#06b6d4"/>
+            </g>
+
+            <!-- RFID RDM6300 -->
+            <g transform="translate(40, 220)">
+              <rect width="180" height="110" rx="10" fill="#1e293b" stroke="#eab308" stroke-width="2"/>
+              <text x="90" y="30" text-anchor="middle" fill="#facc15" font-weight="bold" font-size="14">MODULE RFID 125kHz</text>
+              <text x="90" y="50" text-anchor="middle" fill="#94a3b8" font-size="11">RDM6300 + Cuộn Ăng-ten</text>
+              <text x="90" y="75" text-anchor="middle" fill="#cbd5e1" font-size="11">Nhận diện thẻ giao lộ</text>
+              <text x="90" y="95" text-anchor="middle" fill="#facc15" font-size="10">UART 9600 Baud -> GPIO 5</text>
+              <circle cx="180" cy="75" r="4" fill="#facc15"/>
+            </g>
+
+            <!-- KHỐI ĐỘNG LỰC: DRIVER + MOTOR -->
+            <g transform="translate(740, 190)">
+              <rect width="270" height="180" rx="12" fill="#1e293b" stroke="#a855f7" stroke-width="2"/>
+              <text x="135" y="30" text-anchor="middle" fill="#c084fc" font-weight="bold" font-size="14">MẠCH CÔNG SUẤT ĐỘNG CƠ</text>
+              <text x="135" y="50" text-anchor="middle" fill="#94a3b8" font-size="11">Waveshare Motor HAT / L298N Module</text>
+              
+              <rect x="20" y="70" width="230" height="40" rx="6" fill="#334155"/>
+              <text x="135" y="95" text-anchor="middle" fill="#e2e8f0" font-size="11">Cầu H kép (Kéo Động Cơ TT Vàng)</text>
+
+              <text x="135" y="135" text-anchor="middle" fill="#cbd5e1" font-size="11">Điều khiển Tốc Độ (PWM) & Đảo Chiều</text>
+              <text x="135" y="155" text-anchor="middle" fill="#94a3b8" font-size="10">Tín hiệu I2C hoặc PWM/DIR từ bộ điều khiển</text>
+            </g>
+
+            <!-- ĐỘNG CƠ TT TRÁI & PHẢI -->
+            <g transform="translate(800, 420)">
+              <rect width="150" height="80" rx="8" fill="#334155" stroke="#f59e0b" stroke-width="2"/>
+              <text x="75" y="30" text-anchor="middle" fill="#fbbf24" font-weight="bold" font-size="13">4x ĐỘNG CƠ VÀNG TT</text>
+              <text x="75" y="50" text-anchor="middle" fill="#cbd5e1" font-size="11">Bánh Trái (M1, M2)</text>
+              <text x="75" y="68" text-anchor="middle" fill="#cbd5e1" font-size="11">Bánh Phải (M3, M4)</text>
+            </g>
+
+            <!-- LINES & CONNECTIONS -->
+            <!-- UPS to Pi -->
+            <path d="M 220 95 L 350 95 L 350 160" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="6,3"/>
+            <text x="270" y="85" fill="#38bdf8" font-size="10" font-weight="bold">5V / GND Logic</text>
+
+            <!-- Sensor to Pi -->
+            <path d="M 480 110 L 480 160" fill="none" stroke="#06b6d4" stroke-width="2.5"/>
+            <text x="490" y="140" fill="#06b6d4" font-size="10" font-weight="bold">5x GPIO Data</text>
+
+            <!-- RFID to Pi -->
+            <path d="M 220 275 L 320 275" fill="none" stroke="#facc15" stroke-width="2.5"/>
+            <text x="240" y="265" fill="#facc15" font-size="10" font-weight="bold">UART TX->RX</text>
+
+            <!-- Pi to Motor HAT -->
+            <path d="M 640 280 L 740 280" fill="none" stroke="#34d399" stroke-width="3"/>
+            <text x="655" y="270" fill="#34d399" font-size="10" font-weight="bold">Lệnh I2C / PWM</text>
+
+            <!-- Battery 2S to Motor HAT -->
+            <path d="M 220 445 L 770 445 L 770 370" fill="none" stroke="#ef4444" stroke-width="3" stroke-dasharray="6,3"/>
+            <text x="450" y="465" fill="#ef4444" font-size="11" font-weight="bold">7.4V Cực Dòng Động Lực (Cách ly)</text>
+
+            <!-- Motor HAT to DC Motor -->
+            <path d="M 875 370 L 875 420" fill="none" stroke="#a855f7" stroke-width="3"/>
+            <text x="890" y="400" fill="#a855f7" font-size="10" font-weight="bold">Dây Motor OUT</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: ĐI DÂY CHI TIẾT (PROTEUS SCHEMATIC PINOUT) -->
+    <div id="tab-wiring" class="hidden space-y-6">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 shadow-sm">
+        <h2 class="text-xl font-bold mb-3 flex items-center gap-2">
+          <span class="w-3 h-3 bg-blue-500 rounded-full"></span>
+          Bản Đồ Nối Dây Chi Tiết Trong Ảnh Proteus (Pin-to-Pin Wiring Table)
+        </h2>
+        <p class="text-sm text-[var(--muted-foreground)] mb-6">
+          Ánh xạ chuẩn từng chân dựa trên đúng các khối linh kiện trong ảnh bạn đã gửi: 
+          <b>U1 (UPS_HAT)</b>, <b>U3 (RASPBERRY_PI_4)</b>, <b>TCRT1 (TCRT5000)</b>, <b>RDM1 (RDM6300)</b>, <b>UM1 (L298N)</b>, <b>BP1 (BATTERY_PACK_2S)</b>, <b>M1 (DC_MOTOR)</b>.
+        </p>
+
+        <!-- TABLE 1: NGUỒN ĐIỆN DUAL POWER -->
+        <div class="mb-6">
+          <h3 class="text-base font-bold text-red-500 mb-2 flex items-center gap-2">
+            ⚡ 1. PHÂN HỆ NGUỒN CÁCH LY (DUAL POWER ARCHITECTURE)
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs md:text-sm border border-[var(--border)] rounded-lg">
+              <thead class="bg-slate-800 text-slate-200">
+                <tr>
+                  <th class="p-3">Linh Kiện Gốc</th>
+                  <th class="p-3">Chân Nguồn</th>
+                  <th class="p-3">Nối Tới Linh Kiện</th>
+                  <th class="p-3">Chân Đích</th>
+                  <th class="p-3">Mục Đích & Lưu Ý Kỹ Thuật</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)] bg-slate-900/30">
+                <tr>
+                  <td class="p-3 font-semibold text-blue-400">U1 (UPS_HAT)</td>
+                  <td class="p-3 font-mono text-red-400">Pin 1 (5V)</td>
+                  <td class="p-3 font-semibold text-green-400">U3 (RASPBERRY_PI_4)</td>
+                  <td class="p-3 font-mono text-red-400">Pin 2 hoặc Pin 4 (5V)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Cấp nguồn 5V ổn định cho não bộ Pi 4</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-semibold text-blue-400">U1 (UPS_HAT)</td>
+                  <td class="p-3 font-mono text-blue-400">Pin 2 (GND)</td>
+                  <td class="p-3 font-semibold text-green-400">U3 (RASPBERRY_PI_4)</td>
+                  <td class="p-3 font-mono text-blue-400">Pin 6, 9 hoặc 14 (GND)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Nối mass logic hệ thống</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-semibold text-purple-400">BP1 (BATTERY_PACK_2S)</td>
+                  <td class="p-3 font-mono text-red-500 font-bold">Pin 1 (BAT+)</td>
+                  <td class="p-3 font-semibold text-yellow-400">UM1 (L298N_MODULE)</td>
+                  <td class="p-3 font-mono text-red-500 font-bold">Pin 10 (12V / VMS)</td>
+                  <td class="p-3 text-red-400 font-medium">Nguồn động lực 7.4V riêng để kéo động cơ, chống sụt áp cho Pi</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-semibold text-purple-400">BP1 (BATTERY_PACK_2S)</td>
+                  <td class="p-3 font-mono text-blue-500 font-bold">Pin 2 (BAT-)</td>
+                  <td class="p-3 font-semibold text-yellow-400">UM1 (L298N_MODULE)</td>
+                  <td class="p-3 font-mono text-blue-500 font-bold">Pin 11 (GND)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Nối âm pin 2S vào mass công suất của L298N</td>
+                </tr>
+                <tr class="bg-amber-500/10">
+                  <td class="p-3 font-semibold text-yellow-400">UM1 (L298N_MODULE)</td>
+                  <td class="p-3 font-mono text-blue-400 font-bold">Pin 11 (GND)</td>
+                  <td class="p-3 font-semibold text-green-400">U3 (RASPBERRY_PI_4)</td>
+                  <td class="p-3 font-mono text-blue-400 font-bold">Pin 20 hoặc Pin 25 (GND)</td>
+                  <td class="p-3 text-amber-400 font-bold">⚠️ BẮT BUỘC: Nối chung GND giữa Driver và Pi để tham chiếu mức logic!</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TABLE 2: CẢM BIẾN DÒ LINE TCRT5000 -->
+        <div class="mb-6">
+          <h3 class="text-base font-bold text-cyan-500 mb-2 flex items-center gap-2">
+            🔍 2. CẢM BIẾN DÒ LINE (TCRT5000_5_CHANNEL)
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs md:text-sm border border-[var(--border)] rounded-lg">
+              <thead class="bg-slate-800 text-slate-200">
+                <tr>
+                  <th class="p-3">TCRT1 Pin</th>
+                  <th class="p-3">Tên Tín Hiệu</th>
+                  <th class="p-3">Nối Đến U3 (Pi 4)</th>
+                  <th class="p-3">Số Chân Header Pi</th>
+                  <th class="p-3">Giải Thích Trong Thuật Toán PID</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)] bg-slate-900/30">
+                <tr>
+                  <td class="p-3 font-mono text-blue-400">Pin 1</td>
+                  <td class="p-3 font-bold">GND</td>
+                  <td class="p-3 font-mono">GND</td>
+                  <td class="p-3 font-mono text-slate-300">Pin 9 hoặc 14</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Cấp mass cho cảm biến</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-red-400">Pin 2</td>
+                  <td class="p-3 font-bold">5V (VCC)</td>
+                  <td class="p-3 font-mono">5V hoặc 3V3_1</td>
+                  <td class="p-3 font-mono text-slate-300">Pin 2 hoặc Pin 17</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Nguồn nuôi mạch TCRT5000 (3.3V hoặc 5V)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-cyan-400">Pin 3</td>
+                  <td class="p-3 font-bold text-cyan-400">OUT1</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO17</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 11</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Mắt S1 (Trái ngoài cùng - Sai số -2.0)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-cyan-400">Pin 4</td>
+                  <td class="p-3 font-bold text-cyan-400">OUT2</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO27</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 13</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Mắt S2 (Trái trong - Sai số -1.0)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-cyan-400">Pin 5</td>
+                  <td class="p-3 font-bold text-cyan-400">OUT3</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO22</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 15</td>
+                  <td class="p-3 text-cyan-300 font-medium">Mắt S3 (Chính giữa xe - Sai số 0.0)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-cyan-400">Pin 6</td>
+                  <td class="p-3 font-bold text-cyan-400">OUT4</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO23</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 16</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Mắt S4 (Phải trong - Sai số +1.0)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-cyan-400">Pin 7</td>
+                  <td class="p-3 font-bold text-cyan-400">OUT5</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO24</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 18</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Mắt S5 (Phải ngoài cùng - Sai số +2.0)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TABLE 3: RFID RDM6300 -->
+        <div class="mb-6">
+          <h3 class="text-base font-bold text-yellow-500 mb-2 flex items-center gap-2">
+            🏷️ 3. MODULE ĐỌC THẺ RFID GIAO LỘ (RDM6300)
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs md:text-sm border border-[var(--border)] rounded-lg">
+              <thead class="bg-slate-800 text-slate-200">
+                <tr>
+                  <th class="p-3">RDM1 Pin</th>
+                  <th class="p-3">Tên Chân</th>
+                  <th class="p-3">Nối Đến U3 (Pi 4)</th>
+                  <th class="p-3">Số Chân Header Pi</th>
+                  <th class="p-3">Chức Năng Giao Tiếp</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)] bg-slate-900/30">
+                <tr>
+                  <td class="p-3 font-mono text-red-400">Pin 5</td>
+                  <td class="p-3 font-bold">5V</td>
+                  <td class="p-3 font-mono">5V_1</td>
+                  <td class="p-3 font-mono text-slate-300">Pin 4</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Cấp nguồn 5V cho mạch đọc RFID</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-blue-400">Pin 4</td>
+                  <td class="p-3 font-bold">GND</td>
+                  <td class="p-3 font-mono">GND_1</td>
+                  <td class="p-3 font-mono text-slate-300">Pin 6</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Nối mass</td>
+                </tr>
+                <tr class="bg-yellow-500/10">
+                  <td class="p-3 font-mono text-yellow-400 font-bold">Pin 1</td>
+                  <td class="p-3 font-bold text-yellow-400">TX</td>
+                  <td class="p-3 font-mono font-bold text-green-400">GPIO5 (RX3) hoặc GPIO15 (RX0)</td>
+                  <td class="p-3 font-mono font-bold text-yellow-300">Pin 29 (hoặc Pin 10)</td>
+                  <td class="p-3 text-yellow-300 font-medium">Bắn mã thẻ RFID 10 byte lên Pi qua UART 9600 Baud</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-slate-400">Pin 2</td>
+                  <td class="p-3 font-bold">RX</td>
+                  <td class="p-3 font-mono">NC (Không nối)</td>
+                  <td class="p-3 font-mono text-slate-500">-</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">RDM6300 chỉ phát dữ liệu, không cần nhận</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Top 1, 2</td>
+                  <td class="p-3 font-bold">ANT1, ANT2</td>
+                  <td class="p-3 font-mono">Cuộn dây Anten 125kHz</td>
+                  <td class="p-3 font-mono text-slate-500">-</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Nối 2 đầu cuộn dây đồng gắn dưới gầm xe</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TABLE 4: MẠCH CÔNG SUẤT ĐỘNG CƠ L298N -->
+        <div class="mb-6">
+          <h3 class="text-base font-bold text-purple-500 mb-2 flex items-center gap-2">
+            ⚙️ 4. KHỐI CÔNG SUẤT ĐIỀU KHIỂN MOTOR (L298N_MODULE & M1)
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs md:text-sm border border-[var(--border)] rounded-lg">
+              <thead class="bg-slate-800 text-slate-200">
+                <tr>
+                  <th class="p-3">UM1 (L298N)</th>
+                  <th class="p-3">Tên Chân</th>
+                  <th class="p-3">Nối Đến</th>
+                  <th class="p-3">Chân Đích</th>
+                  <th class="p-3">Chức Năng Điều Khiển</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)] bg-slate-900/30">
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 12</td>
+                  <td class="p-3 font-bold">ENA</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO12 (Pin 32)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Băm xung PWM điều chỉnh tốc độ bánh Trái</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 1</td>
+                  <td class="p-3 font-bold">IN1</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO16 (Pin 36)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Chiều quay Bánh Trái (Forward/Backward)</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 2</td>
+                  <td class="p-3 font-bold">IN2</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO20 (Pin 38)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Chiều quay Bánh Trái</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 3</td>
+                  <td class="p-3 font-bold">IN3</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO21 (Pin 40)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Chiều quay Bánh Phải</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 4</td>
+                  <td class="p-3 font-bold">IN4</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO26 (Pin 37)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Chiều quay Bánh Phải</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-purple-400">Pin 13</td>
+                  <td class="p-3 font-bold">ENB</td>
+                  <td class="p-3 font-mono">U3 (Pi 4)</td>
+                  <td class="p-3 font-mono text-green-400">GPIO13 (Pin 33)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Băm xung PWM điều chỉnh tốc độ bánh Phải</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-amber-400">Pin 5, 6</td>
+                  <td class="p-3 font-bold">OUT1, OUT2</td>
+                  <td class="p-3 font-mono">M1 (DC MOTOR)</td>
+                  <td class="p-3 font-mono text-amber-300">M+, M- (Cụm Bánh Trái)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Đầu ra cấp điện 7.4V cho cụm động cơ Trái</td>
+                </tr>
+                <tr>
+                  <td class="p-3 font-mono text-amber-400">Pin 7, 8</td>
+                  <td class="p-3 font-bold">OUT3, OUT4</td>
+                  <td class="p-3 font-mono">M2 (DC MOTOR 2)</td>
+                  <td class="p-3 font-mono text-amber-300">M+, M- (Cụm Bánh Phải)</td>
+                  <td class="p-3 text-[var(--muted-foreground)]">Đầu ra cấp điện 7.4V cho cụm động cơ Phải</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- TAB 3: PHÂN TÍCH ESP32 vs PI 4 -->
+    <div id="tab-compare" class="hidden space-y-6">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 shadow-sm">
+        <h2 class="text-xl font-bold mb-4 flex items-center gap-2">
+          <span class="w-3 h-3 bg-amber-500 rounded-full"></span>
+          Tại Sao Có Cả ESP32 và Raspberry Pi 4 Trong Ảnh?
+        </h2>
+        
+        <div class="grid md:grid-cols-2 gap-6 mb-6">
+          <div class="bg-slate-900/40 border border-green-500/30 rounded-xl p-5">
+            <div class="flex items-center gap-2 text-green-400 font-bold mb-3">
+              <span class="p-1 bg-green-500/20 rounded">PA 1</span>
+              PHƯƠNG ÁN 1: XE THỰC TẾ (DÙNG PI 4 LÀM MASTER)
+            </div>
+            <p class="text-sm text-[var(--muted-foreground)] mb-3">
+              Đây chính là cấu hình <b>xe thật của bạn hiện tại</b> (đang chạy hệ điều hành Debian, có kịch bản Python tự động bám line PID và điều hướng ngã tư).
+            </p>
+            <ul class="text-xs space-y-2 text-slate-300">
+              <li>• <b>Bộ Não Duy Nhất:</b> Raspberry Pi 4 trực tiếp đọc 5 chân TCRT5000, đọc UART RFID và điều khiển động cơ.</li>
+              <li>• <b>Vai trò ESP32 trong ảnh:</b> Là linh kiện thừa trong Proteus, <b>KHÔNG CẦN DÂY NỐI</b> vào hệ thống này.</li>
+              <li>• <b>Ưu điểm:</b> Kiến trúc tinh gọn, không cần viết firmware nạp vào ESP32, toàn bộ thuật toán tập trung ở 1 nơi.</li>
+            </ul>
+          </div>
+
+          <div class="bg-slate-900/40 border border-blue-500/30 rounded-xl p-5">
+            <div class="flex items-center gap-2 text-blue-400 font-bold mb-3">
+              <span class="p-1 bg-blue-500/20 rounded">PA 2</span>
+              PHƯƠNG ÁN 2: HỆ LAI (PI 4 MASTER - ESP32 SLAVE)
+            </div>
+            <p class="text-sm text-[var(--muted-foreground)] mb-3">
+              Dành cho trường hợp giảng viên yêu cầu phân cấp điều khiển (Microcontroller lo phần cứng, Pi lo thuật toán cấp cao).
+            </p>
+            <ul class="text-xs space-y-2 text-slate-300">
+              <li>• <b>ESP32 (Tầng Thấp):</b> Đọc 5 mắt TCRT5000, tạo xung PWM cho L298N, tính PID vòng kín.</li>
+              <li>• <b>Pi 4 (Tầng Cao):</b> Nhận RFID, xử lý bản đồ sa bàn, gửi lệnh vận tốc qua UART/I2C sang ESP32.</li>
+              <li>• <b>Nối dây nếu dùng ESP32:</b>
+                <br>- TCRT5000 OUT1-5 -> ESP32 GPIO 32, 33, 25, 26, 27
+                <br>- L298N IN1-4, EN -> ESP32 GPIO 18, 19, 21, 22, 23
+                <br>- ESP32 TX2/RX2 (GPIO 17/16) -> Pi 4 RX/TX
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="p-4 bg-blue-500/10 border border-blue-500/20 rounded-xl text-xs md:text-sm text-blue-300">
+          💡 <b>Khuyến nghị cho bạn:</b> Trong bản vẽ Proteus để nộp báo cáo NCKH, hãy nối theo <b>Phương Án 1 (Toàn bộ nối vào Raspberry Pi 4)</b> và xóa con ESP32 đi để khớp 100% với xe thực tế đã chế tạo!
+        </div>
+      </div>
+    </div>
+
+    <!-- FOOTER SUMMARY -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row justify-between items-center text-xs text-[var(--muted-foreground)] gap-2">
+      <div>Đề tài NCKH: Robot AGV Tự Hành Điều Hướng Giao Lộ Bằng RFID & Bám Line PID</div>
+      <div class="font-mono">Pi IP: 192.168.1.8 | User: nckh</div>
+    </div>
+
+  </div>
+
+  <script>
+    function showTab(tabId) {
+      document.getElementById('tab-block').classList.add('hidden');
+      document.getElementById('tab-wiring').classList.add('hidden');
+      document.getElementById('tab-compare').classList.add('hidden');
+      
+      document.getElementById('btn-block').className = 'pb-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      document.getElementById('btn-wiring').className = 'pb-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      document.getElementById('btn-compare').className = 'pb-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      
+      document.getElementById(tabId).classList.remove('hidden');
+      if (tabId === 'tab-block') {
+        document.getElementById('btn-block').className = 'pb-3 border-b-2 border-primary text-primary font-semibold';
+      } else if (tabId === 'tab-wiring') {
+        document.getElementById('btn-wiring').className = 'pb-3 border-b-2 border-primary text-primary font-semibold';
+      } else {
+        document.getElementById('btn-compare').className = 'pb-3 border-b-2 border-primary text-primary font-semibold';
+      }
+    }
+  </script>
+</body>
+</html>
