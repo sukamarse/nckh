@@ -41,12 +41,12 @@ class MotorHAT:
         speed = max(-100, min(100, speed))
 
         if speed > 0:
-            self._pwm.set_level(ch['in1'], True)
-            self._pwm.set_level(ch['in2'], False)
-            self._pwm.set_duty_cycle(ch['pwm'], abs(speed))
-        elif speed < 0:
             self._pwm.set_level(ch['in1'], False)
             self._pwm.set_level(ch['in2'], True)
+            self._pwm.set_duty_cycle(ch['pwm'], abs(speed))
+        elif speed < 0:
+            self._pwm.set_level(ch['in1'], True)
+            self._pwm.set_level(ch['in2'], False)
             self._pwm.set_duty_cycle(ch['pwm'], abs(speed))
         else:
             self._pwm.set_level(ch['in1'], False)
