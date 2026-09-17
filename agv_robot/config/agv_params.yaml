@@ -6,12 +6,12 @@
 logic_core:
   ros__parameters:
     # --- PID Gains (tinh chỉnh trên sa bàn) ---
-    kp: 30.0
+    kp: 50.0
     ki: 0.0
-    kd: 10.0
+    kd: 3.0
 
     # --- Motor ---
-    base_speed: 40          # Tốc độ cơ bản (0-100)
+    base_speed: 70          # Tốc độ cơ bản (0-100)
 
     # --- Line Sensor GPIO ---
     # Thứ tự: trái ngoài → phải ngoài
@@ -24,7 +24,7 @@ logic_core:
     loop_rate: 50.0         # Hz
 
     # --- Turn ---
-    turn_speed: 45
+    turn_speed: 85
     turn_duration: 0.8      # giây
 
 motor_control:
@@ -32,7 +32,7 @@ motor_control:
     i2c_bus: 1
     i2c_addr: 64            # 0x40
     pwm_freq: 1000          # Hz
-    timeout_ms: 500         # Safety timeout
+    timeout_ms: 200         # Safety timeout
     invert_left: false      # Đảo chiều motor trái (đổi true nếu quay ngược)
     invert_right: false     # Đảo chiều motor phải (đổi true nếu quay ngược)
     swap_motors: true       # Đổi true nếu bánh trái/phải bị ngược (làm robot rẽ sai hướng)

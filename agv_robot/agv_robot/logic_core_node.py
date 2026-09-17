@@ -56,9 +56,15 @@ class PIDController:
         self._integral = max(-100.0, min(100.0, self._integral))
         i = self.ki * self._integral
 
-        # Derivative
-        derivative = (error - self._prev_error) / dt
-        d = self.kd * derivative
+        # Derivative with Low-Pass Filter to prevent discrete sensor jump spikes
+        raw_derivative = (error - self._prev_error) / dt
+        if not hasattr(self, '_filtered_derivative'):
+            self._filtered_derivative = 0.0
+            
+        # EMA filter on derivative (alpha = 0.25)
+        self._filtered_derivative = 0.25 * raw_derivative + 0.75 * self._filtered_derivative
+        d = self.kd * self._filtered_derivative
+        
         self._prev_error = error
 
         return p + i + d
@@ -67,6 +73,7 @@ class PIDController:
         """Reset integral and derivative state."""
         self._integral = 0.0
         self._prev_error = 0.0
+        self._filtered_derivative = 0.0
 
 
 # ─────────────────────────────────────────────────────────────
@@ -124,6 +131,7 @@ class LogicCoreNode(Node):
     AT_INTERSECTION = 'AT_INTERSECTION'
     TURNING         = 'TURNING'
     STOPPED         = 'STOPPED'
+    MANUAL          = 'MANUAL'
 
     def __init__(self):
         super().__init__('logic_core')
@@ -168,6 +176,7 @@ class LogicCoreNode(Node):
         self._lost_line_time = 0.0  # Track when line was lost
         self._intersection_time = 0.0
         self._intersection_cooldown = 0.0  # Prevent re-trigger after leaving intersection
+        self._last_position = 0.0  # Track last known line position for recovery
 
         # ── Publishers ─────────────────────────────────────────
         self._pub_cmd   = self.create_publisher(String, '/cmd_pwm', 10)
@@ -214,17 +223,25 @@ class LogicCoreNode(Node):
     # ── Sensor Processing ─────────────────────────────────────
 
     def _calc_position(self, sensors: list):
-        """Weighted average position from binary sensor array.
+        """Weighted average position from binary sensor array with EMA smoothing.
 
         Returns:
             float in [-2.0, 2.0] if line detected, None otherwise.
         """
         active_sum = sum(sensors)
         if active_sum == 0:
+            self._smoothed_pos = None  # Reset smoothing when line lost
             return None  # No line detected
 
-        weighted = sum(s * w for s, w in zip(sensors, self._weights))
-        return weighted / active_sum
+        raw_pos = sum(s * w for s, w in zip(sensors, self._weights)) / active_sum
+        
+        # Smooth position to prevent jerking between widely spaced sensors
+        if getattr(self, '_smoothed_pos', None) is None:
+            self._smoothed_pos = raw_pos
+        else:
+            self._smoothed_pos = 0.6 * raw_pos + 0.4 * self._smoothed_pos
+            
+        return self._smoothed_pos
 
     def _is_intersection(self, sensors: list) -> bool:
         """Detect intersection: 4+ sensors active = crossing."""
@@ -238,11 +255,14 @@ class LogicCoreNode(Node):
         dt = now - self._last_time
         self._last_time = now
 
+        # ── MANUAL: web_bridge controls motors, do nothing ────
+        if self._state == self.MANUAL:
+            return
+
         sensors = self._sensor.read()
 
-        # ── IDLE / STOPPED: do nothing ────────────────────────
+        # ── IDLE / STOPPED: publish state only, no motor cmd ──
         if self._state in (self.IDLE, self.STOPPED):
-            self._cmd(0, 0)
             self._publish_state(sensors, 0.0, 0.0)
             return
 
@@ -263,51 +283,57 @@ class LogicCoreNode(Node):
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── AT_INTERSECTION: wait for RFID or timeout ─────────
+        # ── AT_INTERSECTION: wait for RFID (Disabled for now to prevent overshoot) ──
         if self._state == self.AT_INTERSECTION:
-            # Creep forward slowly to cross the intersection
-            self._cmd(int(self._base_speed * 0.5), int(self._base_speed * 0.5))
-            self._publish_state(sensors, 0.0, 0.0)
-            # If no RFID after 1 second, just go straight
-            if now - self._intersection_time > 1.0:
-                self.get_logger().info('No RFID at intersection → go straight')
-                self._state = self.FOLLOWING_LINE
-                self._pid.reset()
-                self._intersection_cooldown = now
+            # We don't have RFID routing yet, so going blindly forward causes us to drift off line.
+            # Just immediately resume following line.
+            self.get_logger().info('Intersection bypassed (no routing) → go straight')
+            self._state = self.FOLLOWING_LINE
+            self._pid.reset()
+            self._intersection_cooldown = now
             return
 
         # ── FOLLOWING_LINE: PID control ───────────────────────
         if self._state == self.FOLLOWING_LINE:
             # Check for intersection (with cooldown to prevent re-trigger)
             if self._is_intersection(sensors) and (now - self._intersection_cooldown > 1.0):
-                self._state = self.AT_INTERSECTION
-                self._intersection_time = now
-                self.get_logger().info('Intersection detected!')
-                self._publish_state(sensors, 0.0, 0.0)
-                return
+                self.get_logger().info('Intersection detected! (Ignoring until RFID routing is built)')
+                self._intersection_cooldown = now
 
             position = self._calc_position(sensors)
 
             if position is None:
-                # Line lost — stop and wait briefly
+                # Line lost — fast pivot search toward last known direction
                 if self._lost_line_time == 0.0:
                     self._lost_line_time = now
-                    self.get_logger().warn('Line lost!')
-                # Stop after 0.5s of lost line
-                if now - self._lost_line_time > 0.5:
-                    self._cmd(0, 0)
-                # Else: coast on last command (brief glitch tolerance)
+                    self.get_logger().warn('Line lost! Pivot searching...')
+
+                # Full pivot: fast spin toward last known line direction (no timeout)
+                search_speed = int(self._base_speed * 0.85)
+                if self._last_position >= 0:
+                    self._cmd(search_speed, -search_speed)
+                else:
+                    self._cmd(-search_speed, search_speed)
+
                 self._publish_state(sensors, 0.0, 0.0)
                 return
             else:
                 self._lost_line_time = 0.0  # Reset lost timer
+                self._last_position = position  # Remember direction
+
+            # ── Dynamic Speed: smooth linear slowdown on curves ──
+            # Smooth curve: speed = base * max(0.2, 1.0 - 0.4 * |pos|)
+            # pos=0 → 100%, pos=1 → 60%, pos=1.5 → 40%, pos=2 → 20%
+            abs_pos = abs(position)
+            speed_factor = max(0.2, 1.0 - 0.4 * abs_pos)
+            effective_speed = int(self._base_speed * speed_factor)
 
             # PID
             error = position   # Positive position (line right) → steer right
             pid_output = self._pid.compute(error, dt)
 
-            left  = int(self._base_speed + pid_output)
-            right = int(self._base_speed - pid_output)
+            left  = int(effective_speed + pid_output)
+            right = int(effective_speed - pid_output)
 
             self._cmd(left, right)
             self._publish_state(sensors, position, pid_output)
@@ -353,12 +379,15 @@ class LogicCoreNode(Node):
     # ── Web Command Handler ───────────────────────────────────
 
     def _on_robot_cmd(self, msg: String):
-        """Handle commands from web bridge: start, stop, left, right."""
+        """Handle commands from web bridge: start, stop, manual, left, right."""
         cmd = msg.data.strip().lower()
         if cmd == 'start':
             self.start()
         elif cmd == 'stop':
             self.stop()
+        elif cmd == 'manual':
+            self._state = self.MANUAL
+            self.get_logger().info('Mode → MANUAL (web control)')
         elif cmd == 'left':
             self.turn(-1)
         elif cmd == 'right':

@@ -240,7 +240,7 @@ document.querySelectorAll('.dpad-btn').forEach(btn => {
       currentAction = action;
       sendCmd(action);
       stopRepeating();
-      cmdInterval = setInterval(() => sendCmd(action), 150);
+      cmdInterval = setInterval(() => sendCmd(action), 50);
     }
   }
   function stopCmd() {
@@ -325,7 +325,7 @@ function pollStatus() {
       document.getElementById('conn-text').textContent = 'Disconnected';
     });
 }
-setInterval(pollStatus, 300);
+setInterval(pollStatus, 150);
 pollStatus();
 </script>
 </body>
@@ -441,6 +441,16 @@ class WebBridgeNode(Node):
             f'Web bridge ready → http://0.0.0.0:{self.port}'
         )
 
+        # Tell logic_core to enter MANUAL mode on startup (one-shot)
+        self._init_timer = self.create_timer(1.0, self._send_init_manual)
+
+    def _send_init_manual(self):
+        """Send initial 'manual' command once, then cancel the timer."""
+        cmd = String()
+        cmd.data = 'manual'
+        self._pub_robot_cmd.publish(cmd)
+        self._init_timer.cancel()
+
     # ── Web Command Handler ───────────────────────────────────
 
     def handle_web_cmd(self, action: str, speed: int):
@@ -476,7 +486,7 @@ class WebBridgeNode(Node):
             cmd.data = 'start'
             self.get_logger().info('Mode → AUTO (line following)')
         else:
-            cmd.data = 'stop'
+            cmd.data = 'manual'
             self.get_logger().info('Mode → MANUAL (web control)')
 
         self._pub_robot_cmd.publish(cmd)
