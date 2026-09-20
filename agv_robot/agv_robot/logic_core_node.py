@@ -162,6 +162,24 @@ class LogicCoreNode(Node):
         self._turn_speed   = self.get_parameter('turn_speed').value
         self._turn_duration = self.get_parameter('turn_duration').value
 
+        # RFID Route Table
+        self.declare_parameter('rfid_tags', ['DUMMY'])
+        self.declare_parameter('rfid_actions', ['straight'])
+        self.declare_parameter('intersection_timeout', 0.8)
+        self.declare_parameter('grace_period', 0.25)
+
+        tags = self.get_parameter('rfid_tags').value
+        actions = self.get_parameter('rfid_actions').value
+        self._intersection_timeout = self.get_parameter('intersection_timeout').value
+        self._grace_period = self.get_parameter('grace_period').value
+
+        # Build route table dictionary (fallback from YAML)
+        self._route_table = {}
+        for t, a in zip(tags, actions):
+            if t != 'DUMMY':
+                self._route_table[t] = a
+        self.get_logger().info(f'Route table (YAML): {self._route_table}')
+
         # ── PID ────────────────────────────────────────────────
         self._pid = PIDController(kp, ki, kd)
 
@@ -185,6 +203,7 @@ class LogicCoreNode(Node):
         # ── Subscribers ────────────────────────────────────────
         self.create_subscription(String, '/rfid_tag', self._on_rfid, 10)
         self.create_subscription(String, '/robot_cmd', self._on_robot_cmd, 10)
+        self.create_subscription(String, '/route_table', self._on_route_table, 10)
 
         # ── Control Loop ───────────────────────────────────────
         self._last_time = time.monotonic()
@@ -206,7 +225,7 @@ class LogicCoreNode(Node):
         msg.data = json.dumps({'left': left, 'right': right})
         self._pub_cmd.publish(msg)
 
-    def _publish_state(self, sensors: list, position, pid_out: float):
+    def _publish_state(self, sensors: list, position, pid_out: float, left_pwm: int = 0, right_pwm: int = 0):
         """Publish robot state for dashboard/debugging."""
         msg = String()
         msg.data = json.dumps({
@@ -214,6 +233,7 @@ class LogicCoreNode(Node):
             'sensors': sensors,
             'position': round(position, 3) if position is not None else None,
             'pid_output': round(pid_out, 2),
+            'motors': {'left': left_pwm, 'right': right_pwm},
             'base_speed': self._base_speed,
             'last_rfid': self._last_rfid_tag,
             'ts': time.time(),
@@ -283,40 +303,82 @@ class LogicCoreNode(Node):
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── AT_INTERSECTION: wait for RFID (Disabled for now to prevent overshoot) ──
+        # ── AT_INTERSECTION: PID chậm + chờ RFID ─────────────
         if self._state == self.AT_INTERSECTION:
-            # We don't have RFID routing yet, so going blindly forward causes us to drift off line.
-            # Just immediately resume following line.
-            self.get_logger().info('Intersection bypassed (no routing) → go straight')
-            self._state = self.FOLLOWING_LINE
-            self._pid.reset()
-            self._intersection_cooldown = now
+            elapsed = now - self._intersection_time
+
+            # Timeout: tự đi thẳng nếu không quét được thẻ RFID
+            if elapsed > self._intersection_timeout:
+                self.get_logger().info('Intersection timeout → go straight')
+                self._state = self.FOLLOWING_LINE
+                self._pid.reset()
+                self._intersection_cooldown = now
+                self._publish_state(sensors, 0.0, 0.0)
+                return
+
+            # Tiếp tục bám line bằng PID nhưng tốc độ chậm (~30%)
+            position = self._calc_position(sensors)
+            if position is not None:
+                slow_speed = int(self._base_speed * 0.3)
+                error = position
+                pid_output = self._pid.compute(error, dt)
+                left = int(slow_speed + pid_output)
+                right = int(slow_speed - pid_output)
+                self._cmd(left, right)
+                self._last_position = position
+            else:
+                # Mất line ở ngã tư → creep forward chậm
+                self._cmd(int(self._base_speed * 0.2), int(self._base_speed * 0.2))
+
+            self._publish_state(sensors, position if position is not None else 0.0, 0.0)
             return
 
         # ── FOLLOWING_LINE: PID control ───────────────────────
         if self._state == self.FOLLOWING_LINE:
             # Check for intersection (with cooldown to prevent re-trigger)
             if self._is_intersection(sensors) and (now - self._intersection_cooldown > 1.0):
-                self.get_logger().info('Intersection detected! (Ignoring until RFID routing is built)')
-                self._intersection_cooldown = now
+                self.get_logger().info('Intersection detected → AT_INTERSECTION')
+                self._state = self.AT_INTERSECTION
+                self._intersection_time = now
+                
+                # Check if we recently scanned a tag (within last 1.5 seconds)
+                if hasattr(self, '_last_rfid_time') and (now - self._last_rfid_time < 1.5):
+                    self.get_logger().info('Using recently scanned tag')
+                    self._execute_route(self._last_rfid_tag)
+                    return
+                
+                self._publish_state(sensors, 0.0, 0.0)
+                return
 
             position = self._calc_position(sensors)
 
             if position is None:
-                # Line lost — fast pivot search toward last known direction
+                # Line lost — Grace Period trước khi pivot search
                 if self._lost_line_time == 0.0:
                     self._lost_line_time = now
-                    self.get_logger().warn('Line lost! Pivot searching...')
 
-                # Full pivot: fast spin toward last known line direction (no timeout)
-                search_speed = int(self._base_speed * 0.85)
-                if self._last_position >= 0:
-                    self._cmd(search_speed, -search_speed)
+                grace_elapsed = now - self._lost_line_time
+
+                if grace_elapsed < self._grace_period:
+                    # GRACE PERIOD: giữ PID output cũ, dùng last_position
+                    error = self._last_position
+                    pid_output = self._pid.compute(error, dt)
+                    left = int(self._base_speed + pid_output)
+                    right = int(self._base_speed - pid_output)
+                    self._cmd(left, right)
+                    self._publish_state(sensors, self._last_position, pid_output)
+                    return
                 else:
-                    self._cmd(-search_speed, search_speed)
-
-                self._publish_state(sensors, 0.0, 0.0)
-                return
+                    # Hết grace period → pivot search
+                    if grace_elapsed < self._grace_period + 0.05:
+                        self.get_logger().warn('Line lost! Grace expired → Pivot searching...')
+                    search_speed = int(self._base_speed * 0.85)
+                    if self._last_position >= 0:
+                        self._cmd(search_speed, -search_speed)
+                    else:
+                        self._cmd(-search_speed, search_speed)
+                    self._publish_state(sensors, 0.0, 0.0)
+                    return
             else:
                 self._lost_line_time = 0.0  # Reset lost timer
                 self._last_position = position  # Remember direction
@@ -336,23 +398,46 @@ class LogicCoreNode(Node):
             right = int(effective_speed - pid_output)
 
             self._cmd(left, right)
-            self._publish_state(sensors, position, pid_output)
+            self._publish_state(sensors, position, pid_output, left, right)
 
     # ── RFID Handler ──────────────────────────────────────────
 
     def _on_rfid(self, msg: String):
-        """Handle RFID tag at intersection."""
+        """Handle RFID tag — lookup route table at intersection."""
         tag = msg.data
         self._last_rfid_tag = tag
+        self._last_rfid_time = time.monotonic()
         self.get_logger().info(f'RFID tag: {tag} (state={self._state})')
 
         if self._state == self.AT_INTERSECTION:
-            # TODO: Replace with route table lookup
-            # For proto: just log and go straight
-            self.get_logger().info(f'Tag {tag} → go straight (proto default)')
+            self._execute_route(tag)
+
+    def _execute_route(self, tag: str):
+        action = self._route_table.get(tag, 'straight')
+        self.get_logger().info(f'Tag {tag} → action: {action}')
+
+        if action == 'left':
+            self.turn(-1)
+        elif action == 'right':
+            self.turn(1)
+        elif action == 'uturn':
+            self.turn(-1)  # U-turn sử dụng turn trái
+        elif action == 'stop':
+            self.stop()
+        else:  # 'straight' hoặc tag không có trong bảng
             self._state = self.FOLLOWING_LINE
             self._pid.reset()
             self._intersection_cooldown = time.monotonic()
+
+    def _on_route_table(self, msg: String):
+        """Update route table from web bridge."""
+        try:
+            new_table = json.loads(msg.data)
+            if isinstance(new_table, dict):
+                self._route_table = new_table
+                self.get_logger().info(f'Route table updated: {self._route_table}')
+        except (json.JSONDecodeError, TypeError) as e:
+            self.get_logger().warn(f'Invalid route_table payload: {e}')
 
     # ── Public Control API ────────────────────────────────────
 

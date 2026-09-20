@@ -10,6 +10,7 @@ Runs an embedded HTTP server on port 8080 (configurable).
 No external dependencies — uses Python's built-in http.server.
 """
 
+import os
 import json
 import time
 import threading
@@ -30,303 +31,447 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>AGV Robot Control</title>
+<title>AGV Robot Dashboard</title>
 <style>
 :root {
-  --bg: #0f172a;
-  --card: #1e293b;
-  --accent: #38bdf8;
-  --green: #22c55e;
+  --bg: #0a0f1e;
+  --card: #1a2235;
+  --border: #1e3a5f;
+  --accent: #3b82f6;
+  --green: #10b981;
   --red: #ef4444;
-  --yellow: #eab308;
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --radius: 12px;
+  --yellow: #f59e0b;
+  --purple: #8b5cf6;
+  --text: #f3f4f6;
+  --text-muted: #9ca3af;
 }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: var(--bg);
-  color: var(--text);
-  min-height: 100vh;
-  display: flex; flex-direction: column; align-items: center;
-  padding: 16px;
-  -webkit-user-select: none; user-select: none;
-}
-h1 { font-size: 1.5rem; margin-bottom: 4px; }
-.subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 16px; }
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+body { background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden; }
 
-/* ── Status Bar ─────────────────────────────── */
-.status-bar {
-  display: flex; gap: 10px; flex-wrap: wrap;
-  justify-content: center; margin-bottom: 16px;
-}
-.badge {
-  padding: 6px 14px; border-radius: 20px;
-  font-size: 0.8rem; font-weight: 600;
-  background: var(--card); border: 1px solid #334155;
-}
-.badge .dot {
-  display: inline-block; width: 8px; height: 8px;
-  border-radius: 50%; margin-right: 6px;
-}
-.dot-green { background: var(--green); box-shadow: 0 0 6px var(--green); }
-.dot-red { background: var(--red); box-shadow: 0 0 6px var(--red); }
-.dot-yellow { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
+/* Sidebar */
+.sidebar { width: 220px; background: var(--card); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+.logo { padding: 20px; font-size: 1.2rem; font-weight: bold; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.nav { flex: 1; padding: 15px 0; }
+.nav-item { padding: 12px 20px; cursor: pointer; display: flex; align-items: center; gap: 10px; transition: 0.2s; }
+.nav-item:hover, .nav-item.active { background: var(--border); border-left: 4px solid var(--accent); }
+.conn-status { padding: 15px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; font-size: 0.9rem; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); animation: pulse 1.5s infinite; }
+.pulse.connected { background: var(--green); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+@keyframes pulse { 70% { box-shadow: 0 0 0 6px rgba(0,0,0,0); } 100% { box-shadow: 0 0 0 0 rgba(0,0,0,0); } }
 
-/* ── Mode Toggle ────────────────────────────── */
-.mode-toggle {
-  display: flex; background: var(--card); border-radius: var(--radius);
-  overflow: hidden; margin-bottom: 20px; border: 1px solid #334155;
-}
-.mode-btn {
-  flex: 1; padding: 12px 24px; text-align: center;
-  font-size: 0.95rem; font-weight: 600; cursor: pointer;
-  background: transparent; color: var(--muted); border: none;
-  transition: all 0.2s;
-}
-.mode-btn.active {
-  background: var(--accent); color: var(--bg);
-}
+/* Main Content */
+.main { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 20px; }
+.page { display: none; }
+.page.active { display: block; }
+.topbar { display: flex; justify-content: flex-end; margin-bottom: 20px; }
+.chip { padding: 6px 12px; border-radius: 20px; background: var(--border); font-size: 0.9rem; font-weight: bold; }
 
-/* ── D-Pad ──────────────────────────────────── */
-.dpad {
-  display: grid;
-  grid-template-areas:
-    ".  up  ."
-    "left stop right"
-    ".  down  .";
-  grid-template-columns: 80px 80px 80px;
-  grid-template-rows: 80px 80px 80px;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-.dpad-btn {
-  border: none; border-radius: var(--radius);
-  font-size: 1.8rem; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: all 0.1s; color: white;
-  background: var(--card); border: 2px solid #334155;
-}
-.dpad-btn:active, .dpad-btn.pressed {
-  transform: scale(0.92);
-  border-color: var(--accent);
-  box-shadow: 0 0 15px rgba(56, 189, 248, 0.3);
-}
-.dpad-btn.disabled { opacity: 0.3; pointer-events: none; }
-#btn-up    { grid-area: up; }
-#btn-down  { grid-area: down; }
-#btn-left  { grid-area: left; }
-#btn-right { grid-area: right; }
-#btn-stop  {
-  grid-area: stop;
-  background: var(--red); border-color: var(--red);
-  font-size: 1.2rem; font-weight: 700;
-}
-#btn-stop:active { background: #dc2626; }
+/* Dashboard Cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 15px; }
+.card-title { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 5px; text-transform: uppercase; }
+.card-value { font-size: 1.2rem; font-weight: bold; }
 
-/* ── Speed Slider ───────────────────────────── */
-.speed-section {
-  width: 100%; max-width: 280px; margin-bottom: 20px;
-  background: var(--card); padding: 16px; border-radius: var(--radius);
-  border: 1px solid #334155;
-}
-.speed-label {
-  display: flex; justify-content: space-between;
-  margin-bottom: 8px; font-size: 0.85rem;
-}
-.speed-val { color: var(--accent); font-weight: 700; font-size: 1.1rem; }
-input[type="range"] {
-  width: 100%; -webkit-appearance: none; appearance: none;
-  height: 8px; border-radius: 4px; background: #334155;
-  outline: none;
-}
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none;
-  width: 24px; height: 24px; border-radius: 50%;
-  background: var(--accent); cursor: pointer;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
-}
+/* Two Col */
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 15px; }
+.panel-title { font-size: 1rem; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 
-/* ── Info Panel ─────────────────────────────── */
-.info-panel {
-  width: 100%; max-width: 280px;
-  background: var(--card); padding: 16px; border-radius: var(--radius);
-  border: 1px solid #334155; font-size: 0.8rem;
-}
-.info-row {
-  display: flex; justify-content: space-between;
-  padding: 6px 0; border-bottom: 1px solid #334155;
-}
-.info-row:last-child { border: none; }
-.info-key { color: var(--muted); }
-.info-val { font-weight: 600; font-family: 'Courier New', monospace; }
+/* Sensors */
+.sensors { display: flex; justify-content: center; gap: 5px; margin-bottom: 20px; }
+.sensor-cell { width: 40px; height: 60px; border: 2px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: #000; position: relative; overflow: hidden; }
+.sensor-val { width: 100%; background: var(--green); transition: height 0.1s; }
+.sensor-lbl { position: absolute; top: 2px; font-size: 0.7rem; color: #fff; z-index: 2; }
+.pos-bar-container { height: 20px; background: #000; border: 1px solid var(--border); border-radius: 10px; position: relative; }
+.pos-cursor { width: 10px; height: 100%; background: var(--accent); position: absolute; left: 50%; transform: translateX(-50%); transition: left 0.1s; border-radius: 5px; }
 
-/* ── Sensor Visualizer ──────────────────────── */
-.sensor-bar {
-  display: flex; gap: 6px; justify-content: center; margin-top: 10px;
-}
-.sensor-dot {
-  width: 30px; height: 30px; border-radius: 6px;
-  background: #334155; transition: background 0.15s;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 0.65rem; color: var(--muted);
-}
-.sensor-dot.active { background: var(--green); color: var(--bg); font-weight: 700; }
+/* Motors */
+.motor-row { margin-bottom: 15px; }
+.motor-lbl { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 5px; }
+.motor-bar-bg { height: 10px; background: #000; border-radius: 5px; overflow: hidden; display: flex; }
+.motor-bar-left, .motor-bar-right { flex: 1; }
+.motor-bar-left { display: flex; justify-content: flex-end; }
+.motor-fill { height: 100%; background: var(--accent); transition: width 0.1s; width: 0%; }
+.motor-fill.rev { background: var(--red); }
+
+/* Control Page */
+.ctrl-layout { display: flex; gap: 30px; align-items: flex-start; }
+.dpad { display: grid; grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(3, 60px); gap: 10px; }
+.btn { background: var(--card); border: 1px solid var(--border); border-radius: 8px; color: white; font-size: 1.2rem; cursor: pointer; transition: 0.1s; }
+.btn:active { background: var(--border); transform: scale(0.95); }
+.btn-stop { background: rgba(239, 68, 68, 0.2); border-color: var(--red); color: var(--red); font-size: 0.9rem; font-weight: bold; }
+.btn-stop:active { background: var(--red); color: white; }
+.controls-right { flex: 1; display: flex; flex-direction: column; gap: 20px; }
+
+/* Toggle */
+.mode-toggle { display: flex; background: #000; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+.mode-btn { flex: 1; padding: 10px; text-align: center; cursor: pointer; font-weight: bold; color: var(--text-muted); transition: 0.2s; }
+.mode-btn.active { background: var(--accent); color: white; }
+
+/* Slider */
+.slider-container { display: flex; flex-direction: column; gap: 10px; }
+.slider { -webkit-appearance: none; width: 100%; height: 8px; background: var(--border); outline: none; border-radius: 4px; }
+.slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; background: var(--accent); border-radius: 50%; cursor: pointer; }
+
+/* RFID */
+.scan-box { text-align: center; padding: 30px; background: rgba(59, 130, 246, 0.1); border: 2px dashed var(--accent); border-radius: 8px; margin-bottom: 20px; }
+.ring { display: inline-block; width: 60px; height: 60px; border: 4px solid rgba(59,130,246,0.3); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 10px; }
+@keyframes spin { 100% { transform: rotate(360deg); } }
+.table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+.table th, .table td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
+.table th { color: var(--text-muted); font-weight: normal; }
+.badge { padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: bold; }
+.badge.straight { background: rgba(16,185,129,0.2); color: var(--green); }
+.badge.left { background: rgba(59,130,246,0.2); color: var(--accent); }
+.badge.right { background: rgba(245,158,11,0.2); color: var(--yellow); }
+.badge.stop { background: rgba(239,68,68,0.2); color: var(--red); }
+.badge.uturn { background: rgba(139,92,246,0.2); color: var(--purple); }
+
+.add-form { display: flex; gap: 10px; margin-bottom: 15px; }
+.input { flex: 1; padding: 10px; background: var(--bg); border: 1px solid var(--border); color: white; border-radius: 4px; }
+.select { padding: 10px; background: var(--bg); border: 1px solid var(--border); color: white; border-radius: 4px; }
+.btn-primary { background: var(--accent); color: white; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+.btn-danger { background: var(--red); color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
 </style>
 </head>
 <body>
 
-<h1>🤖 AGV Robot Control</h1>
-<p class="subtitle">Proto Phase — Web Dashboard</p>
-
-<div class="status-bar">
-  <div class="badge"><span class="dot dot-green" id="conn-dot"></span><span id="conn-text">Connected</span></div>
-  <div class="badge"><span class="dot dot-yellow" id="state-dot"></span><span id="state-text">IDLE</span></div>
-  <div class="badge" id="rfid-badge" style="display:none">🏷️ <span id="rfid-text"></span></div>
-</div>
-
-<div class="mode-toggle">
-  <button class="mode-btn active" id="mode-manual" onclick="setMode('manual')">🕹️ Manual</button>
-  <button class="mode-btn" id="mode-auto" onclick="setMode('auto')">🤖 Auto</button>
-</div>
-
-<div class="dpad" id="dpad">
-  <button class="dpad-btn" id="btn-up" data-action="forward">▲</button>
-  <button class="dpad-btn" id="btn-left" data-action="left">◄</button>
-  <button class="dpad-btn" id="btn-stop" data-action="stop">STOP</button>
-  <button class="dpad-btn" id="btn-right" data-action="right">►</button>
-  <button class="dpad-btn" id="btn-down" data-action="backward">▼</button>
-</div>
-
-<div class="speed-section">
-  <div class="speed-label">
-    <span>⚡ Speed</span>
-    <span class="speed-val" id="speed-display">40%</span>
+<div class="sidebar">
+  <div class="logo">🤖 AGV Robot</div>
+  <div class="nav">
+    <div class="nav-item active" onclick="showPage('dash')">📊 Dashboard</div>
+    <div class="nav-item" onclick="showPage('ctrl')">🎮 Điều khiển</div>
+    <div class="nav-item" onclick="showPage('rfid')">🏷️ RFID Manager</div>
   </div>
-  <input type="range" id="speed-slider" min="10" max="100" value="40"
-         oninput="document.getElementById('speed-display').textContent=this.value+'%'">
+  <div class="conn-status">
+    <div id="conn-pulse" class="pulse"></div>
+    <span id="conn-label">Đang kết nối...</span>
+  </div>
 </div>
 
-<div class="info-panel">
-  <div class="info-row"><span class="info-key">Mode</span><span class="info-val" id="info-mode">MANUAL</span></div>
-  <div class="info-row"><span class="info-key">State</span><span class="info-val" id="info-state">IDLE</span></div>
-  <div class="info-row"><span class="info-key">Last RFID</span><span class="info-val" id="info-rfid">—</span></div>
-  <div class="info-row"><span class="info-key">Left / Right</span><span class="info-val" id="info-motors">0 / 0</span></div>
-  <div class="sensor-bar">
-    <div class="sensor-dot" id="s0">L2</div>
-    <div class="sensor-dot" id="s1">L1</div>
-    <div class="sensor-dot" id="s2">C</div>
-    <div class="sensor-dot" id="s3">R1</div>
-    <div class="sensor-dot" id="s4">R2</div>
+<div class="main">
+  <!-- DASHBOARD -->
+  <div id="page-dash" class="page active">
+    <div class="topbar"><div id="chip-dash" class="chip">Trạng thái: ...</div></div>
+    
+    <div class="cards">
+      <div class="card"><div class="card-title">Trạng thái</div><div id="s-state" class="card-value">-</div></div>
+      <div class="card"><div class="card-title">Chế độ</div><div id="s-mode" class="card-value">-</div></div>
+      <div class="card"><div class="card-title">Motor</div><div id="s-motors" class="card-value">-</div></div>
+      <div class="card"><div class="card-title">RFID</div><div id="s-rfid" class="card-value">-</div></div>
+    </div>
+    
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-title">Cảm biến vạch</div>
+        <div class="sensors">
+          <div class="sensor-cell"><div class="sensor-lbl">L2</div><div id="d0" class="sensor-val" style="height:0%"></div></div>
+          <div class="sensor-cell"><div class="sensor-lbl">L1</div><div id="d1" class="sensor-val" style="height:0%"></div></div>
+          <div class="sensor-cell"><div class="sensor-lbl">C</div><div id="d2" class="sensor-val" style="height:0%"></div></div>
+          <div class="sensor-cell"><div class="sensor-lbl">R1</div><div id="d3" class="sensor-val" style="height:0%"></div></div>
+          <div class="sensor-cell"><div class="sensor-lbl">R2</div><div id="d4" class="sensor-val" style="height:0%"></div></div>
+        </div>
+        <div style="font-size: 0.85rem; margin-bottom: 5px;">Vị trí line:</div>
+        <div class="pos-bar-container"><div id="pos-cursor" class="pos-cursor"></div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">Motor PWM & Route</div>
+        <div class="motor-row">
+          <div class="motor-lbl"><span>Trái</span><span id="ml-val">0</span></div>
+          <div class="motor-bar-bg">
+            <div class="motor-bar-left"><div id="ml-bar-rev" class="motor-fill rev"></div></div>
+            <div class="motor-bar-right"><div id="ml-bar" class="motor-fill"></div></div>
+          </div>
+        </div>
+        <div class="motor-row">
+          <div class="motor-lbl"><span>Phải</span><span id="mr-val">0</span></div>
+          <div class="motor-bar-bg">
+            <div class="motor-bar-left"><div id="mr-bar-rev" class="motor-fill rev"></div></div>
+            <div class="motor-bar-right"><div id="mr-bar" class="motor-fill"></div></div>
+          </div>
+        </div>
+        <div style="margin-top: 20px; font-size: 0.9rem; color: var(--text-muted);" id="route-summary">
+          Chưa có lộ trình
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONTROL -->
+  <div id="page-ctrl" class="page">
+    <div class="topbar"><div id="chip-ctrl" class="chip">Điều khiển</div></div>
+    
+    <div class="ctrl-layout">
+      <div class="dpad">
+        <div></div><button id="btn-up" class="btn" onmousedown="sendCmd('forward')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('forward')" ontouchend="sendCmd('stop')">▲</button><div></div>
+        <button id="btn-left" class="btn" onmousedown="sendCmd('left')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('left')" ontouchend="sendCmd('stop')">◄</button>
+        <button id="btn-stop" class="btn btn-stop" onmousedown="sendCmd('stop')" ontouchstart="sendCmd('stop')">STOP</button>
+        <button id="btn-right" class="btn" onmousedown="sendCmd('right')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('right')" ontouchend="sendCmd('stop')">►</button>
+        <div></div><button id="btn-down" class="btn" onmousedown="sendCmd('backward')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('backward')" ontouchend="sendCmd('stop')">▼</button><div></div>
+      </div>
+      
+      <div class="controls-right">
+        <div class="panel">
+          <div class="mode-toggle">
+            <div id="mode-manual" class="mode-btn active" onclick="setMode('manual')">MANUAL</div>
+            <div id="mode-auto" class="mode-btn" onclick="setMode('auto')">AUTO</div>
+          </div>
+        </div>
+        <div class="panel slider-container">
+          <div style="display:flex; justify-content:space-between;"><span>Tốc độ:</span><span id="speed-display">40</span></div>
+          <input type="range" id="speed-slider" class="slider" min="0" max="100" value="40" oninput="document.getElementById('speed-display').innerText=this.value">
+        </div>
+        <div class="panel">
+          <div style="font-size:0.9rem; display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>Chế độ: <b id="info-mode">-</b></div>
+            <div>Trạng thái: <b id="info-state">-</b></div>
+            <div>RFID: <b id="info-rfid">-</b></div>
+            <div>Motor: <b id="info-motors">-</b></div>
+          </div>
+          <div class="sensors" style="margin-top:15px; transform:scale(0.8); transform-origin: top left;">
+            <div class="sensor-cell"><div class="sensor-lbl">L2</div><div id="c0" class="sensor-val" style="height:0%"></div></div>
+            <div class="sensor-cell"><div class="sensor-lbl">L1</div><div id="c1" class="sensor-val" style="height:0%"></div></div>
+            <div class="sensor-cell"><div class="sensor-lbl">C</div><div id="c2" class="sensor-val" style="height:0%"></div></div>
+            <div class="sensor-cell"><div class="sensor-lbl">R1</div><div id="c3" class="sensor-val" style="height:0%"></div></div>
+            <div class="sensor-cell"><div class="sensor-lbl">R2</div><div id="c4" class="sensor-val" style="height:0%"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RFID -->
+  <div id="page-rfid" class="page">
+    <div class="panel" style="margin-bottom: 20px;">
+      <div class="panel-title">Quét RFID</div>
+      <div id="rfid-scan-box" class="scan-box">
+        <div class="ring"></div>
+        <div style="font-size:1.2rem; font-weight:bold;" id="tag-log">Đang chờ thẻ...</div>
+      </div>
+    </div>
+    
+    <div class="panel">
+      <div class="panel-title">Lộ trình (Route Table)</div>
+      <div class="add-form">
+        <input type="text" id="add-row" class="input" placeholder="Mã thẻ (VD: A1:B2...)">
+        <select id="add-action" class="select">
+          <option value="straight">Straight</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+          <option value="stop">Stop</option>
+          <option value="uturn">U-Turn</option>
+        </select>
+        <button class="btn-primary" onclick="addRoute()">Thêm</button>
+      </div>
+      <table class="table">
+        <thead><tr><th>Tag ID</th><th>Hành động</th><th>Thao tác</th></tr></thead>
+        <tbody id="route-body"></tbody>
+        <tfoot id="route-footer"></tfoot>
+      </table>
+    </div>
   </div>
 </div>
 
 <script>
-let currentMode = 'manual';
+function showPage(pageId) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.getElementById('page-' + pageId).classList.add('active');
+  event.currentTarget.classList.add('active');
+}
+
+// ── D-Pad: hold-to-repeat (send every 50ms while pressed) ──
 let cmdInterval = null;
 let currentAction = null;
 
-// ── D-Pad Controls ─────────────────────────────
-document.querySelectorAll('.dpad-btn').forEach(btn => {
-  const action = btn.dataset.action;
-
-  function startCmd() {
-    btn.classList.add('pressed');
-    if (action === 'stop') {
+document.querySelectorAll('.btn[id^="btn-"]').forEach(btn => {
+  function startCmd(e) {
+    if(e.type === 'touchstart') e.preventDefault();
+    const id = btn.id;
+    let action;
+    if(id === 'btn-up') action = 'forward';
+    else if(id === 'btn-down') action = 'backward';
+    else if(id === 'btn-left') action = 'left';
+    else if(id === 'btn-right') action = 'right';
+    else if(id === 'btn-stop') { sendCmd('stop'); stopRepeating(); return; }
+    else return;
+    currentAction = action;
+    sendCmd(action);
+    stopRepeating();
+    cmdInterval = setInterval(() => sendCmd(action), 50);
+  }
+  function stopCmd(e) {
+    if(e.type === 'touchend') e.preventDefault();
+    if(btn.id !== 'btn-stop') {
+      stopRepeating();
       sendCmd('stop');
-      stopRepeating();
-    } else {
-      currentAction = action;
-      sendCmd(action);
-      stopRepeating();
-      cmdInterval = setInterval(() => sendCmd(action), 50);
     }
   }
-  function stopCmd() {
-    btn.classList.remove('pressed');
-    if (action !== 'stop') {
-      stopRepeating();
-      sendCmd('stop');
-    }
-  }
-
+  // Remove old inline handlers
+  btn.removeAttribute('onmousedown');
+  btn.removeAttribute('onmouseup');
+  btn.removeAttribute('ontouchstart');
+  btn.removeAttribute('ontouchend');
   btn.addEventListener('mousedown', startCmd);
   btn.addEventListener('mouseup', stopCmd);
   btn.addEventListener('mouseleave', stopCmd);
-  btn.addEventListener('touchstart', e => { e.preventDefault(); startCmd(); });
-  btn.addEventListener('touchend', e => { e.preventDefault(); stopCmd(); });
+  btn.addEventListener('touchstart', startCmd);
+  btn.addEventListener('touchend', stopCmd);
 });
 
 function stopRepeating() {
-  if (cmdInterval) { clearInterval(cmdInterval); cmdInterval = null; }
+  if(cmdInterval) { clearInterval(cmdInterval); cmdInterval = null; }
 }
 
-// ── API Calls ──────────────────────────────────
 function sendCmd(action) {
   const speed = parseInt(document.getElementById('speed-slider').value);
   fetch('/api/cmd', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({action: action, speed: speed})
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: action, speed: speed })
   }).catch(() => {});
 }
 
 function setMode(mode) {
-  currentMode = mode;
-  document.getElementById('mode-manual').classList.toggle('active', mode === 'manual');
-  document.getElementById('mode-auto').classList.toggle('active', mode === 'auto');
-  document.querySelectorAll('.dpad-btn').forEach(b => {
-    if (b.id !== 'btn-stop') b.classList.toggle('disabled', mode === 'auto');
-  });
-  document.getElementById('info-mode').textContent = mode.toUpperCase();
-
   fetch('/api/mode', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({mode: mode})
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: mode })
   }).catch(() => {});
 }
 
-// ── Status Polling ─────────────────────────────
-function pollStatus() {
-  fetch('/api/status')
-    .then(r => r.json())
-    .then(d => {
-      document.getElementById('conn-dot').className = 'dot dot-green';
-      document.getElementById('conn-text').textContent = 'Connected';
-
-      const st = d.state || 'IDLE';
-      document.getElementById('state-text').textContent = st;
-      document.getElementById('info-state').textContent = st;
-      const dotEl = document.getElementById('state-dot');
-      dotEl.className = 'dot ' + (st === 'FOLLOWING_LINE' ? 'dot-green' :
-                                   st === 'STOPPED' ? 'dot-red' : 'dot-yellow');
-
-      if (d.rfid) {
-        document.getElementById('rfid-badge').style.display = '';
-        document.getElementById('rfid-text').textContent = d.rfid;
-        document.getElementById('info-rfid').textContent = d.rfid;
-      }
-
-      if (d.motors) {
-        document.getElementById('info-motors').textContent = d.motors;
-      }
-
-      if (d.sensors && d.sensors.length === 5) {
-        for (let i = 0; i < 5; i++) {
-          const el = document.getElementById('s' + i);
-          el.classList.toggle('active', d.sensors[i] === 1);
-        }
-      }
-    })
-    .catch(() => {
-      document.getElementById('conn-dot').className = 'dot dot-red';
-      document.getElementById('conn-text').textContent = 'Disconnected';
-    });
+function addRoute() {
+  const tag = document.getElementById('add-row').value.trim();
+  const act = document.getElementById('add-action').value;
+  if (!tag) return;
+  fetch('/api/routes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag: tag, action: act })
+  }).then(() => {
+    document.getElementById('add-row').value = '';
+    pollRoutes();
+  }).catch(() => {});
 }
+
+function deleteRoute(tag) {
+  fetch('/api/routes/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag: tag })
+  }).then(() => pollRoutes()).catch(() => {});
+}
+
+function updateMotorBar(id, val) {
+  const bar = document.getElementById(id + '-bar');
+  const barRev = document.getElementById(id + '-bar-rev');
+  if(!bar || !barRev) return;
+  document.getElementById(id + '-val').innerText = val;
+  if (val >= 0) {
+    bar.style.width = Math.min(val, 100) + '%';
+    barRev.style.width = '0%';
+  } else {
+    bar.style.width = '0%';
+    barRev.style.width = Math.min(-val, 100) + '%';
+  }
+}
+
+function updateSensors(dPrefix, cPrefix, sensors) {
+  let weightedSum = 0;
+  let activeCount = 0;
+  const weights = [-2, -1, 0, 1, 2];
+  for(let i=0; i<5; i++) {
+    // Sensors are binary (0 or 1), map to 0% or 100%
+    const on = sensors[i] === 1;
+    const h = on ? '100%' : '0%';
+    const elD = document.getElementById(dPrefix + i);
+    const elC = document.getElementById(cPrefix + i);
+    if(elD) elD.style.height = h;
+    if(elC) elC.style.height = h;
+    if(on) {
+      activeCount++;
+      weightedSum += weights[i];
+    }
+  }
+  let pos = 50;
+  if(activeCount > 0) {
+    pos = 50 + ((weightedSum / activeCount) * 25);
+    pos = Math.max(5, Math.min(95, pos));
+  }
+  const cursor = document.getElementById('pos-cursor');
+  if(cursor) cursor.style.left = pos + '%';
+}
+
+// ── Polling (lightweight, no innerHTML in status) ──
+let _prevState = '';
+function pollStatus() {
+  fetch('/api/status').then(r => r.json()).then(data => {
+    document.getElementById('conn-pulse').classList.add('connected');
+    document.getElementById('conn-label').innerText = 'Đã kết nối';
+
+    const st = data.state || 'IDLE';
+    document.getElementById('chip-dash').innerText = st;
+    document.getElementById('chip-ctrl').innerText = st;
+    document.getElementById('s-state').innerText = st;
+    document.getElementById('info-state').innerText = st;
+
+    const mode = (data.mode || 'manual').toUpperCase();
+    document.getElementById('s-mode').innerText = mode;
+    document.getElementById('info-mode').innerText = mode;
+
+    document.getElementById('s-motors').innerText = data.motors || '0 / 0';
+    document.getElementById('info-motors').innerText = data.motors || '0 / 0';
+    document.getElementById('s-rfid').innerText = data.rfid || '-';
+    document.getElementById('info-rfid').innerText = data.rfid || '-';
+
+    if (data.mode === 'manual') {
+      document.getElementById('mode-manual').classList.add('active');
+      document.getElementById('mode-auto').classList.remove('active');
+    } else {
+      document.getElementById('mode-auto').classList.add('active');
+      document.getElementById('mode-manual').classList.remove('active');
+    }
+
+    if(data.motors) {
+      const parts = data.motors.split('/');
+      if(parts.length === 2) {
+        updateMotorBar('ml', parseInt(parts[0]) || 0);
+        updateMotorBar('mr', parseInt(parts[1]) || 0);
+      }
+    }
+
+    if(data.sensors && data.sensors.length === 5) {
+      updateSensors('d', 'c', data.sensors);
+    }
+  }).catch(() => {
+    document.getElementById('conn-pulse').classList.remove('connected');
+    document.getElementById('conn-label').innerText = 'Mất kết nối';
+  });
+}
+
+function pollRoutes() {
+  fetch('/api/routes').then(r => r.json()).then(data => {
+    let tbody = '';
+    const routes = data.routes || {};
+    for(let tag in routes) {
+      let act = routes[tag];
+      tbody += '<tr><td>' + tag + '</td><td><span class="badge ' + act + '">' + act.toUpperCase() + '</span></td>' +
+               '<td><button class="btn-danger" onclick="deleteRoute(\'' + tag + '\')">Xóa</button></td></tr>';
+    }
+    document.getElementById('route-body').innerHTML = tbody;
+    document.getElementById('route-summary').innerText = 'Tổng: ' + Object.keys(routes).length + ' route(s)';
+
+    if(data.recent && data.recent.length > 0) {
+      const last = data.recent[data.recent.length-1];
+      document.getElementById('tag-log').innerText = last.tag;
+    }
+  }).catch(()=>{});
+}
+
 setInterval(pollStatus, 150);
+setInterval(pollRoutes, 1000);
 pollStatus();
+pollRoutes();
 </script>
 </body>
 </html>"""
@@ -355,6 +500,12 @@ class _Handler(BaseHTTPRequestHandler):
                 'sensors': self.node.last_sensors,
             }
             self._send(200, 'application/json', json.dumps(status).encode())
+        elif self.path == '/api/routes':
+            data = {
+                'routes': self.node._route_table,
+                'recent': self.node._recent_tags[-10:],
+            }
+            self._send(200, 'application/json', json.dumps(data).encode())
         else:
             self.send_error(404)
 
@@ -378,6 +529,33 @@ class _Handler(BaseHTTPRequestHandler):
                 data = json.loads(body)
                 self.node.set_mode(data.get('mode', 'manual'))
                 self._send_json({'ok': True, 'mode': self.node.mode})
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/routes':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                action = data.get('action', 'straight')
+                if tag and action in ('straight', 'left', 'right', 'stop', 'uturn'):
+                    self.node._route_table[tag] = action
+                    self.node._save_routes()
+                    self.node._publish_route_table()
+                    self._send_json({'ok': True, 'routes': self.node._route_table})
+                else:
+                    self._send_json({'ok': False, 'error': 'Invalid tag or action'}, 400)
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/routes/delete':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                if tag in self.node._route_table:
+                    del self.node._route_table[tag]
+                    self.node._save_routes()
+                    self.node._publish_route_table()
+                self._send_json({'ok': True, 'routes': self.node._route_table})
             except Exception as e:
                 self._send_json({'ok': False, 'error': str(e)}, 400)
         else:
@@ -425,6 +603,13 @@ class WebBridgeNode(Node):
         self._pub_cmd = self.create_publisher(String, '/cmd_pwm', 10)
         self._pub_robot_cmd = self.create_publisher(String, '/robot_cmd', 10)
 
+        # ── Route Table Management ─────────────────────────────
+        self.declare_parameter('route_file', '/home/nckh/agv_routes.json')
+        self._route_file = self.get_parameter('route_file').value
+        self._route_table = self._load_routes()
+        self._recent_tags = []  # Last 10 scanned tags
+        self._pub_route = self.create_publisher(String, '/route_table', 10)
+
         # ── Subscribers ───────────────────────────────────────
         self.create_subscription(String, '/robot_state', self._on_state, 10)
         self.create_subscription(String, '/rfid_tag', self._on_rfid, 10)
@@ -441,15 +626,46 @@ class WebBridgeNode(Node):
             f'Web bridge ready → http://0.0.0.0:{self.port}'
         )
 
-        # Tell logic_core to enter MANUAL mode on startup (one-shot)
-        self._init_timer = self.create_timer(1.0, self._send_init_manual)
+        # Send initial commands once (manual mode + route table)
+        self._init_timer = self.create_timer(1.0, self._send_init)
 
-    def _send_init_manual(self):
-        """Send initial 'manual' command once, then cancel the timer."""
+    def _send_init(self):
+        """Send initial 'manual' command and route table, then cancel."""
         cmd = String()
         cmd.data = 'manual'
         self._pub_robot_cmd.publish(cmd)
+        self._publish_route_table()
         self._init_timer.cancel()
+
+    # ── Route Table Persistence ───────────────────────────────
+
+    def _load_routes(self) -> dict:
+        """Load route table from JSON file."""
+        try:
+            if os.path.exists(self._route_file):
+                with open(self._route_file, 'r') as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    self.get_logger().info(f'Loaded {len(data)} routes from {self._route_file}')
+                    return data
+        except (json.JSONDecodeError, OSError) as e:
+            self.get_logger().warn(f'Could not load routes: {e}')
+        return {}
+
+    def _save_routes(self):
+        """Save route table to JSON file."""
+        try:
+            os.makedirs(os.path.dirname(self._route_file), exist_ok=True)
+            with open(self._route_file, 'w') as f:
+                json.dump(self._route_table, f, indent=2)
+        except OSError as e:
+            self.get_logger().warn(f'Could not save routes: {e}')
+
+    def _publish_route_table(self):
+        """Publish current route table to /route_table for logic_core."""
+        msg = String()
+        msg.data = json.dumps(self._route_table)
+        self._pub_route.publish(msg)
 
     # ── Web Command Handler ───────────────────────────────────
 
@@ -507,6 +723,8 @@ class WebBridgeNode(Node):
 
     def _on_rfid(self, msg: String):
         self.last_rfid = msg.data
+        self._recent_tags.append({'tag': msg.data, 'time': time.time()})
+        self._recent_tags = self._recent_tags[-10:]  # Keep last 10
 
     # ── Cleanup ───────────────────────────────────────────────
 

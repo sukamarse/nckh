@@ -27,6 +27,20 @@ logic_core:
     turn_speed: 85
     turn_duration: 0.8      # giây
 
+    # --- RFID Route Table ---
+    # Mảng song song: rfid_tags[i] → rfid_actions[i]
+    # Actions: "straight" | "left" | "right" | "stop" | "uturn"
+    # Ví dụ: Thẻ đầu tiên → rẽ trái, thẻ 2 → rẽ phải, thẻ 3 → dừng
+    rfid_tags:    ["DUMMY"]  # Thêm ID thẻ RFID vào đây (8 ký tự hex)
+    rfid_actions: ["straight"] # Thêm hành động tương ứng
+    intersection_timeout: 0.8   # Chờ RFID bao lâu ở ngã tư (giây)
+
+    # --- Grace Period ---
+    grace_period: 0.25          # Thời gian chờ (giây) trước khi pivot search khi mất line
+
+    # --- Route File (persistent) ---
+    route_file: "/home/nckh/agv_routes.json"  # File lưu bảng định tuyến RFID
+
 motor_control:
   ros__parameters:
     i2c_bus: 1

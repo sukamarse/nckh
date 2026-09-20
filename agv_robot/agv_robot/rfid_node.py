@@ -104,7 +104,11 @@ class RDM6300Parser:
 
 
 class RFIDNode(Node):
-    """ROS 2 node for RDM6300 RFID reader."""
+    """ROS 2 node for RDM6300 RFID reader.
+    
+    Gracefully handles serial port errors — retries every 5 seconds
+    instead of crashing, so the rest of the system keeps running.
+    """
 
     def __init__(self):
         super().__init__('rfid_node')
@@ -114,15 +118,18 @@ class RFIDNode(Node):
         self.declare_parameter('baudrate', 9600)
         self.declare_parameter('debounce_sec', 2.0)
 
-        port = self.get_parameter('serial_port').value
-        baud = self.get_parameter('baudrate').value
+        self._port = self.get_parameter('serial_port').value
+        self._baud = self.get_parameter('baudrate').value
         self._debounce = self.get_parameter('debounce_sec').value
 
-        # ── Serial ────────────────────────────────────────────
+        # ── Serial (with retry) ───────────────────────────────
         if serial is None:
             raise RuntimeError('pyserial not installed: pip install pyserial')
-        self._serial = serial.Serial(port, baud, timeout=0.1)
+
+        self._serial = None
         self._parser = RDM6300Parser()
+        self._last_retry = 0.0
+        self._connect_serial()
 
         # ── Debounce ──────────────────────────────────────────
         self._last_tag = ''
@@ -132,33 +139,61 @@ class RFIDNode(Node):
         self._pub = self.create_publisher(String, '/rfid_tag', 10)
         self.create_timer(0.01, self._poll_serial)  # 100 Hz polling
 
-        self.get_logger().info(f'RFID node ready ({port} @ {baud}baud)')
+    def _connect_serial(self):
+        """Try to open serial port. Log warning on failure instead of crashing."""
+        try:
+            self._serial = serial.Serial(self._port, self._baud, timeout=0.1)
+            self.get_logger().info(f'RFID node ready ({self._port} @ {self._baud}baud)')
+        except (serial.SerialException, OSError) as e:
+            self._serial = None
+            self.get_logger().warn(
+                f'RFID serial port not available ({self._port}): {e}. '
+                f'Will retry every 5s...'
+            )
 
     def _poll_serial(self):
         """Poll serial port for new RFID data."""
-        waiting = self._serial.in_waiting
-        if waiting <= 0:
+        # If serial is not connected, retry periodically
+        if self._serial is None:
+            now = time.time()
+            if now - self._last_retry > 5.0:
+                self._last_retry = now
+                self._connect_serial()
             return
 
-        raw = self._serial.read(waiting)
-        tags = self._parser.feed(raw)
+        try:
+            waiting = self._serial.in_waiting
+            if waiting <= 0:
+                return
 
-        now = time.time()
-        for tag in tags:
-            # Debounce: ignore same tag within debounce window
-            if tag == self._last_tag and (now - self._last_tag_time) < self._debounce:
-                continue
+            raw = self._serial.read(waiting)
+            tags = self._parser.feed(raw)
 
-            self._last_tag = tag
-            self._last_tag_time = now
+            now = time.time()
+            for tag in tags:
+                # Debounce: ignore same tag within debounce window
+                if tag == self._last_tag and (now - self._last_tag_time) < self._debounce:
+                    continue
 
-            msg = String()
-            msg.data = tag
-            self._pub.publish(msg)
-            self.get_logger().info(f'RFID tag: {tag}')
+                self._last_tag = tag
+                self._last_tag_time = now
+
+                msg = String()
+                msg.data = tag
+                self._pub.publish(msg)
+                self.get_logger().info(f'RFID tag: {tag}')
+
+        except (serial.SerialException, OSError) as e:
+            self.get_logger().warn(f'RFID serial error: {e}. Will retry...')
+            try:
+                self._serial.close()
+            except Exception:
+                pass
+            self._serial = None
 
     def destroy_node(self):
-        self._serial.close()
+        if self._serial:
+            self._serial.close()
         super().destroy_node()
 
 
