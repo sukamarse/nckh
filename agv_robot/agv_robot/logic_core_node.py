@@ -466,19 +466,31 @@ class LogicCoreNode(Node):
     def _on_robot_cmd(self, msg: String):
         """Handle commands from web bridge: start, stop, manual, left, right."""
         cmd = msg.data.strip().lower()
-        if cmd == 'start':
-            self.start()
-        elif cmd == 'stop':
-            self.stop()
-        elif cmd == 'manual':
-            self._state = self.MANUAL
-            self.get_logger().info('Mode → MANUAL (web control)')
-        elif cmd == 'left':
-            self.turn(-1)
-        elif cmd == 'right':
-            self.turn(1)
-        else:
-            self.get_logger().warn(f'Unknown robot_cmd: {cmd}')
+        self.get_logger().info(f'RECEIVED robot_cmd: {cmd}')
+        
+        try:
+            if cmd == 'start':
+                self._state = self.FOLLOWING_LINE
+                self._pid.reset()
+                self._lost_line_time = 0.0
+                self._intersection_cooldown = 0.0
+                self.get_logger().info('Mode → AUTO (FOLLOWING_LINE)')
+            elif cmd == 'stop':
+                self._state = self.STOPPED
+                self._cmd(0, 0)
+                self.get_logger().info('Mode → STOPPED')
+            elif cmd == 'manual':
+                self._state = self.MANUAL
+                self._cmd(0, 0)
+                self.get_logger().info('Mode → MANUAL (web control)')
+            elif cmd == 'left':
+                self.turn(-1)
+            elif cmd == 'right':
+                self.turn(1)
+            else:
+                self.get_logger().warn(f'Unknown robot_cmd: {cmd}')
+        except Exception as e:
+            self.get_logger().error(f'Error processing robot_cmd: {e}')
 
     # ── Cleanup ───────────────────────────────────────────────
 

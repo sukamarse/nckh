@@ -187,6 +187,77 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 .select { padding: 10px; background: var(--bg); border: 1px solid var(--border); color: white; border-radius: 4px; }
 .btn-primary { background: var(--accent); color: white; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
 .btn-danger { background: var(--red); color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+
+/* ── Mobile Responsive (<768px) ────────────────────── */
+@media (max-width: 768px) {
+  body { flex-direction: column; }
+
+  /* Sidebar → bottom tab bar */
+  .sidebar { width: 100%; flex-direction: row; align-items: center;
+    border-right: none; border-top: 1px solid var(--border);
+    position: fixed; bottom: 0; left: 0; z-index: 100;
+    order: 2; height: 56px; }
+  .logo { display: none; }
+  .nav { display: flex; flex: 1; padding: 0; justify-content: space-around; }
+  .nav-item { flex: 1; padding: 8px 4px; justify-content: center;
+    font-size: 0.75rem; gap: 0; flex-direction: column; text-align: center;
+    border-left: none !important; border-top: 3px solid transparent; }
+  .nav-item:hover, .nav-item.active { background: var(--border);
+    border-left: none !important; border-top: 3px solid var(--accent); }
+  .conn-status { display: none; }
+
+  /* Main content: add bottom padding for tab bar */
+  .main { padding: 12px 12px 68px 12px; order: 1; }
+
+  /* Topbar: show connection dot */
+  .topbar { justify-content: space-between; }
+
+  /* Cards: 2 columns on mobile */
+  .cards { grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .card { padding: 10px; }
+  .card-title { font-size: 0.75rem; }
+  .card-value { font-size: 1rem; }
+
+  /* Two-col → single col */
+  .two-col { grid-template-columns: 1fr; gap: 12px; }
+
+  /* D-Pad: bigger touch targets */
+  .ctrl-layout { flex-direction: column; align-items: center; gap: 20px; }
+  .dpad { grid-template-columns: repeat(3, 70px); grid-template-rows: repeat(3, 70px); gap: 8px; }
+  .btn { font-size: 1.5rem; border-radius: 12px; }
+  .btn-stop { font-size: 1rem; }
+  .controls-right { width: 100%; }
+
+  /* Sensors */
+  .sensor-cell { width: 36px; height: 50px; }
+
+  /* Scan box */
+  .scan-tag { font-size: 1.2rem; }
+  .scan-box { padding: 20px; }
+
+  /* Intersection box */
+  .intersection-box { width: 180px; height: 180px; }
+  .dir-btn { width: 40px; height: 40px; font-size: 1.1rem; }
+
+  /* Panels */
+  .panel { padding: 12px; }
+  .panel-title { font-size: 0.9rem; margin-bottom: 10px; padding-bottom: 8px; }
+
+  /* Route cards */
+  .route-card { padding: 10px; gap: 8px; }
+  .rc-tag { font-size: 0.8rem; }
+
+  /* Assign section */
+  .assign-header { flex-direction: column; gap: 4px; align-items: flex-start; }
+  .assign-tag { font-size: 0.9rem; }
+}
+
+/* Extra small phones (<400px) */
+@media (max-width: 400px) {
+  .cards { grid-template-columns: 1fr; }
+  .dpad { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(3, 60px); }
+  .scan-tag { font-size: 1rem; letter-spacing: 0.05em; }
+}
 </style>
 </head>
 <body>
@@ -194,9 +265,9 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 <div class="sidebar">
   <div class="logo">🤖 AGV Robot</div>
   <div class="nav">
-    <div class="nav-item active" onclick="showPage('dash')">📊 Dashboard</div>
-    <div class="nav-item" onclick="showPage('ctrl')">🎮 Điều khiển</div>
-    <div class="nav-item" onclick="showPage('rfid')">🏷️ RFID Manager</div>
+    <div class="nav-item active" onclick="showPage('dash',this)">📊 Dashboard</div>
+    <div class="nav-item" onclick="showPage('ctrl',this)">🎮 Điều khiển</div>
+    <div class="nav-item" onclick="showPage('rfid',this)">🏷️ RFID</div>
   </div>
   <div class="conn-status">
     <div id="conn-pulse" class="pulse"></div>
@@ -314,6 +385,11 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
             <span>Gán hành động cho thẻ:</span>
             <span id="assign-tag" class="assign-tag"></span>
           </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+            <span style="font-size:0.85rem;color:var(--text-muted);white-space:nowrap;">📝 Tên:</span>
+            <input type="text" id="tag-name-input" class="input" placeholder="VD: Ngã tư 1, Kho hàng..."
+              style="font-size:0.9rem;padding:8px;flex:1;" onkeydown="if(event.key==='Enter')saveTagName()" onblur="saveTagName()">
+          </div>
           <div class="intersection-box">
             <div class="road road-h"></div>
             <div class="road road-v"></div>
@@ -348,11 +424,13 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 </div>
 
 <script>
-function showPage(pageId) {
+function showPage(pageId, el) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + pageId).classList.add('active');
-  event.currentTarget.classList.add('active');
+  if (el) el.classList.add('active');
+  // Scroll to top on page change
+  document.querySelector('.main').scrollTop = 0;
 }
 
 // ── D-Pad: hold-to-repeat (send every 50ms while pressed) ──
@@ -454,9 +532,29 @@ function assignAction(action) {
   addRoute();
 }
 
+function saveTagName() {
+  if (!lastScannedTag) return;
+  const name = document.getElementById('tag-name-input').value.trim();
+  fetch('/api/tag/name', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag: lastScannedTag, name: name })
+  }).then(() => pollRoutes()).catch(() => {});
+}
+
 function pollRoutes() {
   fetch('/api/routes').then(r => r.json()).then(data => {
     const routes = data.routes || {};
+    const names = data.names || {};
+
+    // Helper: display name or tag
+    function displayTag(tag) {
+      const n = names[tag];
+      return n ? n + ' <span style="font-size:0.7rem;color:var(--text-muted);">(' + tag + ')</span>' : tag;
+    }
+    function displayTagPlain(tag) {
+      return names[tag] ? names[tag] + ' (' + tag + ')' : tag;
+    }
 
     // Route cards
     const body = document.getElementById('route-body');
@@ -466,9 +564,14 @@ function pollRoutes() {
     } else {
       body.innerHTML = keys.map(tag => {
         const act = routes[tag];
+        const tagName = names[tag];
         return '<div class="route-card act-' + act + '">' +
           '<div class="rc-arrow">' + (ACT_ARROWS[act] || '?') + '</div>' +
-          '<div style="flex:1"><div class="rc-tag">' + tag + '</div><div class="rc-label">' + (ACT_LABELS[act] || act) + '</div></div>' +
+          '<div style="flex:1">' +
+            (tagName ? '<div style="font-weight:600;font-size:0.95rem;color:var(--text);">' + tagName + '</div>' : '') +
+            '<div class="rc-tag">' + tag + '</div>' +
+            '<div class="rc-label">' + (ACT_LABELS[act] || act) + '</div>' +
+          '</div>' +
           '<button class="rc-del" onclick="deleteRoute(\'' + tag + '\')" title="Xóa">🗑️</button>' +
           '</div>';
       }).join('');
@@ -478,7 +581,7 @@ function pollRoutes() {
     // Dashboard summary
     let sum = 'Tổng: ' + keys.length + ' route(s)';
     if (keys.length > 0) {
-      sum = keys.map(t => t + ' → ' + (ACT_ARROWS[routes[t]] || '?')).join('  |  ');
+      sum = keys.map(t => displayTagPlain(t) + ' → ' + (ACT_ARROWS[routes[t]] || '?')).join('  |  ');
     }
     document.getElementById('route-summary').innerText = sum;
 
@@ -487,17 +590,25 @@ function pollRoutes() {
       const latest = data.recent[data.recent.length - 1];
       const ago = Math.round((Date.now()/1000) - latest.time);
       const agoText = ago < 60 ? ago + 's trước' : Math.round(ago/60) + ' phút trước';
+      const latestName = names[latest.tag];
 
       // Update scan box
       const scanBox = document.getElementById('rfid-scan-box');
       scanBox.classList.add('scanned');
-      scanBox.innerHTML = '<div class="scan-tag">' + latest.tag + '</div><div class="scan-ago">' + agoText + '</div>';
+      scanBox.innerHTML = (latestName ? '<div style="font-size:1rem;font-weight:600;color:var(--green);margin-bottom:4px;">' + latestName + '</div>' : '') +
+        '<div class="scan-tag">' + latest.tag + '</div><div class="scan-ago">' + agoText + '</div>';
 
       // Show assign section
       lastScannedTag = latest.tag;
       const assignSec = document.getElementById('assign-section');
       assignSec.classList.add('show');
       document.getElementById('assign-tag').textContent = latest.tag;
+
+      // Load existing name into input (only if not focused — avoid overwriting while typing)
+      const nameInput = document.getElementById('tag-name-input');
+      if (document.activeElement !== nameInput) {
+        nameInput.value = latestName || '';
+      }
 
       // Highlight if already has route
       const existingAct = routes[latest.tag];
@@ -516,8 +627,9 @@ function pollRoutes() {
         const a = Math.round((Date.now()/1000) - t.time);
         const at = a < 60 ? a + 's' : Math.round(a/60) + 'p';
         const act = routes[t.tag];
+        const tName = names[t.tag];
         return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:0.85rem;">' +
-          '<span style="font-family:Courier New;font-weight:700;color:var(--accent);">' + t.tag + '</span>' +
+          '<span style="font-family:Courier New;font-weight:700;color:var(--accent);">' + (tName || t.tag) + '</span>' +
           (act ? '<span class="badge ' + act + '">' + (ACT_ARROWS[act] || '') + ' ' + (ACT_LABELS[act] || act) + '</span>' : '<span style="color:var(--text-muted);">chưa gán</span>') +
           '<span style="margin-left:auto;color:var(--text-muted);font-size:0.75rem;">' + at + ' trước</span></div>';
       }).join('');
@@ -650,6 +762,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == '/api/routes':
             data = {
                 'routes': self.node._route_table,
+                'names': self.node._tag_names,
                 'recent': self.node._recent_tags[-10:],
             }
             self._send(200, 'application/json', json.dumps(data).encode())
@@ -700,9 +813,28 @@ class _Handler(BaseHTTPRequestHandler):
                 tag = data.get('tag', '').strip().upper()
                 if tag in self.node._route_table:
                     del self.node._route_table[tag]
-                    self.node._save_routes()
-                    self.node._publish_route_table()
+                if tag in self.node._tag_names:
+                    del self.node._tag_names[tag]
+                self.node._save_routes()
+                self.node._publish_route_table()
                 self._send_json({'ok': True, 'routes': self.node._route_table})
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/tag/name':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                name = data.get('name', '').strip()
+                if tag:
+                    if name:
+                        self.node._tag_names[tag] = name
+                    elif tag in self.node._tag_names:
+                        del self.node._tag_names[tag]
+                    self.node._save_routes()
+                    self._send_json({'ok': True, 'names': self.node._tag_names})
+                else:
+                    self._send_json({'ok': False, 'error': 'No tag'}, 400)
             except Exception as e:
                 self._send_json({'ok': False, 'error': str(e)}, 400)
         else:
@@ -753,7 +885,7 @@ class WebBridgeNode(Node):
         # ── Route Table Management ─────────────────────────────
         self.declare_parameter('route_file', '/home/nckh/agv_routes.json')
         self._route_file = self.get_parameter('route_file').value
-        self._route_table = self._load_routes()
+        self._route_table, self._tag_names = self._load_routes()
         self._recent_tags = []  # Last 10 scanned tags
         self._pub_route = self.create_publisher(String, '/route_table', 10)
 
@@ -786,25 +918,36 @@ class WebBridgeNode(Node):
 
     # ── Route Table Persistence ───────────────────────────────
 
-    def _load_routes(self) -> dict:
-        """Load route table from JSON file."""
+    def _load_routes(self) -> tuple:
+        """Load route table + tag names from JSON file.
+
+        File format: {"routes": {...}, "names": {...}}
+        Backward compatible: if file is a flat dict, treat as routes only.
+        """
+        routes = {}
+        names = {}
         try:
             if os.path.exists(self._route_file):
                 with open(self._route_file, 'r') as f:
                     data = json.load(f)
                 if isinstance(data, dict):
-                    self.get_logger().info(f'Loaded {len(data)} routes from {self._route_file}')
-                    return data
+                    if 'routes' in data:
+                        routes = data.get('routes', {})
+                        names = data.get('names', {})
+                    else:
+                        # Old format: flat dict of {tag: action}
+                        routes = data
+                    self.get_logger().info(f'Loaded {len(routes)} routes from {self._route_file}')
         except (json.JSONDecodeError, OSError) as e:
             self.get_logger().warn(f'Could not load routes: {e}')
-        return {}
+        return routes, names
 
     def _save_routes(self):
-        """Save route table to JSON file."""
+        """Save route table + tag names to JSON file."""
         try:
             os.makedirs(os.path.dirname(self._route_file), exist_ok=True)
             with open(self._route_file, 'w') as f:
-                json.dump(self._route_table, f, indent=2)
+                json.dump({'routes': self._route_table, 'names': self._tag_names}, f, indent=2)
         except OSError as e:
             self.get_logger().warn(f'Could not save routes: {e}')
 
@@ -820,25 +963,24 @@ class WebBridgeNode(Node):
         """Process command from web dashboard."""
         self.speed = speed
 
-        if self.mode != 'manual':
-            return  # In auto mode, only stop is allowed via logic_core
+        # Allow stop in any mode (safety)
+        if action == 'stop' or self.mode == 'manual':
+            msg = String()
+            left = right = 0
 
-        msg = String()
-        left = right = 0
+            if action == 'forward':
+                left = right = speed
+            elif action == 'backward':
+                left = right = -speed
+            elif action == 'left':
+                left, right = -speed, speed
+            elif action == 'right':
+                left, right = speed, -speed
+            # 'stop' → left=right=0
 
-        if action == 'forward':
-            left = right = speed
-        elif action == 'backward':
-            left = right = -speed
-        elif action == 'left':
-            left, right = -speed, speed
-        elif action == 'right':
-            left, right = speed, -speed
-        # 'stop' → left=right=0
-
-        msg.data = json.dumps({'left': left, 'right': right})
-        self._pub_cmd.publish(msg)
-        self.last_motors = f'{left} / {right}'
+            msg.data = json.dumps({'left': left, 'right': right})
+            self._pub_cmd.publish(msg)
+            self.last_motors = f'{left} / {right}'
 
     def set_mode(self, mode: str):
         """Switch between 'manual' and 'auto' mode."""
@@ -851,6 +993,11 @@ class WebBridgeNode(Node):
         else:
             cmd.data = 'manual'
             self.get_logger().info('Mode → MANUAL (web control)')
+            # Stop motors immediately when switching to manual
+            stop_msg = String()
+            stop_msg.data = json.dumps({'left': 0, 'right': 0})
+            self._pub_cmd.publish(stop_msg)
+            self.last_motors = '0 / 0'
 
         self._pub_robot_cmd.publish(cmd)
 
