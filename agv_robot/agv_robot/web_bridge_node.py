@@ -14,7 +14,7 @@ import os
 import json
 import time
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
 
 import rclpy
@@ -114,9 +114,12 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; background: var(--accent); border-radius: 50%; cursor: pointer; }
 
 /* RFID */
-.scan-box { text-align: center; padding: 30px; background: rgba(59, 130, 246, 0.1); border: 2px dashed var(--accent); border-radius: 8px; margin-bottom: 20px; }
+.scan-box { text-align: center; padding: 30px; background: rgba(59, 130, 246, 0.1); border: 2px dashed var(--accent); border-radius: 8px; margin-bottom: 20px; transition: all 0.3s; }
+.scan-box.scanned { border-style: solid; border-color: var(--green); background: rgba(16,185,129,0.08); }
 .ring { display: inline-block; width: 60px; height: 60px; border: 4px solid rgba(59,130,246,0.3); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 10px; }
 @keyframes spin { 100% { transform: rotate(360deg); } }
+.scan-tag { font-family: 'Courier New', monospace; font-size: 1.8rem; font-weight: 700; color: var(--accent); letter-spacing: 0.1em; }
+.scan-ago { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
 .table { width: 100%; border-collapse: collapse; margin-top: 10px; }
 .table th, .table td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
 .table th { color: var(--text-muted); font-weight: normal; }
@@ -126,6 +129,58 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 .badge.right { background: rgba(245,158,11,0.2); color: var(--yellow); }
 .badge.stop { background: rgba(239,68,68,0.2); color: var(--red); }
 .badge.uturn { background: rgba(139,92,246,0.2); color: var(--purple); }
+
+/* Intersection visual */
+.intersection-box { position: relative; width: 200px; height: 200px; margin: 0 auto 20px; }
+.road { position: absolute; background: #1a2235; border: 1px solid var(--border); }
+.road-h { left: 0; right: 0; top: 50%; transform: translateY(-50%); height: 40px; border-radius: 4px; }
+.road-v { top: 0; bottom: 0; left: 50%; transform: translateX(-50%); width: 40px; border-radius: 4px; }
+.road-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 44px; height: 44px; background: var(--card); border: 2px solid var(--border); border-radius: 8px; z-index: 2; display: flex; align-items: center; justify-content: center; }
+.road-center .rc-icon { font-size: 1.4rem; }
+.road-label { position: absolute; font-size: 0.7rem; color: var(--text-muted); font-weight: 600; z-index: 3; }
+.rl-top { top: 25px; left: 50%; transform: translateX(-50%); }
+.rl-bottom { bottom: 25px; left: 50%; transform: translateX(-50%); }
+.rl-left { left: 25px; top: 50%; transform: translateY(-50%); }
+.rl-right { right: 25px; top: 50%; transform: translateY(-50%); }
+/* Direction action buttons */
+.dir-btn { position: absolute; width: 44px; height: 44px; border-radius: 10px; border: 2px solid var(--border);
+  background: var(--card); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  font-size: 1.2rem; transition: all 0.15s; z-index: 4; color: var(--text-muted); }
+.dir-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(59,130,246,0.1); transform: scale(1.08); }
+.dir-btn.selected { border-color: var(--green); color: var(--green); background: rgba(16,185,129,0.15); box-shadow: 0 0 12px rgba(16,185,129,0.3); }
+.dir-up { top: 0; left: 50%; transform: translateX(-50%); }
+.dir-up.selected { transform: translateX(-50%) scale(1.08); }
+.dir-down { bottom: 0; left: 50%; transform: translateX(-50%); }
+.dir-down.selected { transform: translateX(-50%) scale(1.08); }
+.dir-left { left: 0; top: 50%; transform: translateY(-50%); }
+.dir-left.selected { transform: translateY(-50%) scale(1.08); }
+.dir-right { right: 0; top: 50%; transform: translateY(-50%); }
+.dir-right.selected { transform: translateY(-50%) scale(1.08); }
+.dir-stop { top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(239,68,68,0.1); border-color: var(--border); z-index: 5; }
+.dir-stop:hover { border-color: var(--red); color: var(--red); }
+.dir-stop.selected { border-color: var(--red); color: var(--red); background: rgba(239,68,68,0.2); box-shadow: 0 0 12px rgba(239,68,68,0.3); }
+/* Route cards */
+.route-cards { display: flex; flex-direction: column; gap: 8px; }
+.route-card { display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card);
+  border: 1px solid var(--border); border-radius: 8px; border-left: 4px solid var(--accent); transition: all 0.15s; }
+.route-card:hover { border-color: var(--accent); }
+.route-card.act-left { border-left-color: var(--accent); }
+.route-card.act-right { border-left-color: var(--yellow); }
+.route-card.act-straight { border-left-color: var(--green); }
+.route-card.act-stop { border-left-color: var(--red); }
+.route-card.act-uturn { border-left-color: var(--purple); }
+.rc-tag { font-family: 'Courier New', monospace; font-weight: 700; color: var(--accent); font-size: 0.95rem; flex: 1; }
+.rc-arrow { font-size: 1.4rem; width: 32px; text-align: center; }
+.rc-label { font-size: 0.8rem; color: var(--text-muted); }
+.rc-del { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1rem; padding: 4px 8px; border-radius: 6px; transition: 0.15s; }
+.rc-del:hover { background: rgba(239,68,68,0.2); color: var(--red); }
+.route-count { font-size: 0.8rem; color: var(--text-muted); text-align: center; margin-top: 10px; }
+/* Assign section */
+.assign-section { display: none; margin-bottom: 20px; padding: 16px; background: var(--card); border: 1px solid var(--green); border-radius: 8px; }
+.assign-section.show { display: block; }
+.assign-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 0.9rem; }
+.assign-tag { font-family: 'Courier New', monospace; font-weight: 700; color: var(--green); font-size: 1.1rem; }
+.assign-hint { font-size: 0.75rem; color: var(--text-muted); text-align: center; margin-top: 10px; }
 
 .add-form { display: flex; gap: 10px; margin-bottom: 15px; }
 .input { flex: 1; padding: 10px; background: var(--bg); border: 1px solid var(--border); color: white; border-radius: 4px; }
@@ -242,32 +297,52 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 
   <!-- RFID -->
   <div id="page-rfid" class="page">
-    <div class="panel" style="margin-bottom: 20px;">
-      <div class="panel-title">Quét RFID</div>
-      <div id="rfid-scan-box" class="scan-box">
-        <div class="ring"></div>
-        <div style="font-size:1.2rem; font-weight:bold;" id="tag-log">Đang chờ thẻ...</div>
+    <div class="two-col">
+      <div>
+        <!-- Scan box -->
+        <div class="panel" style="margin-bottom: 20px;">
+          <div class="panel-title">📡 Quét thẻ RFID</div>
+          <div id="rfid-scan-box" class="scan-box">
+            <div class="ring"></div>
+            <div style="font-size:0.9rem; color: var(--text-muted);">Đưa thẻ vào đầu đọc...</div>
+          </div>
+        </div>
+
+        <!-- Assign action (hidden until scan) -->
+        <div id="assign-section" class="assign-section">
+          <div class="assign-header">
+            <span>Gán hành động cho thẻ:</span>
+            <span id="assign-tag" class="assign-tag"></span>
+          </div>
+          <div class="intersection-box">
+            <div class="road road-h"></div>
+            <div class="road road-v"></div>
+            <div class="road-label rl-top">Thẳng</div>
+            <div class="road-label rl-left">Trái</div>
+            <div class="road-label rl-right">Phải</div>
+            <div class="road-label rl-bottom">Quay đầu</div>
+            <button class="dir-btn dir-up" onclick="assignAction('straight')" title="Đi thẳng">↑</button>
+            <button class="dir-btn dir-left" onclick="assignAction('left')" title="Rẽ trái">←</button>
+            <button class="dir-btn dir-right" onclick="assignAction('right')" title="Rẽ phải">→</button>
+            <button class="dir-btn dir-down" onclick="assignAction('uturn')" title="Quay đầu">↩</button>
+            <button class="dir-btn dir-stop" onclick="assignAction('stop')" title="Dừng lại">⏹</button>
+          </div>
+          <div class="assign-hint">Bấm hướng muốn xe đi khi gặp thẻ này tại ngã tư</div>
+        </div>
+
+        <!-- Tag log -->
+        <div class="panel" id="tag-log-panel" style="display:none">
+          <div class="panel-title">🕐 Thẻ vừa quét</div>
+          <div id="tag-log"></div>
+        </div>
       </div>
-    </div>
-    
-    <div class="panel">
-      <div class="panel-title">Lộ trình (Route Table)</div>
-      <div class="add-form">
-        <input type="text" id="add-row" class="input" placeholder="Mã thẻ (VD: A1:B2...)">
-        <select id="add-action" class="select">
-          <option value="straight">Straight</option>
-          <option value="left">Left</option>
-          <option value="right">Right</option>
-          <option value="stop">Stop</option>
-          <option value="uturn">U-Turn</option>
-        </select>
-        <button class="btn-primary" onclick="addRoute()">Thêm</button>
+
+      <!-- Route table -->
+      <div class="panel">
+        <div class="panel-title">🗺️ Bảng lộ trình</div>
+        <div class="route-cards" id="route-body"></div>
+        <div class="route-count" id="route-footer"></div>
       </div>
-      <table class="table">
-        <thead><tr><th>Tag ID</th><th>Hành động</th><th>Thao tác</th></tr></thead>
-        <tbody id="route-body"></tbody>
-        <tfoot id="route-footer"></tfoot>
-      </table>
     </div>
   </div>
 </div>
@@ -341,15 +416,14 @@ function setMode(mode) {
 }
 
 function addRoute() {
-  const tag = document.getElementById('add-row').value.trim();
-  const act = document.getElementById('add-action').value;
-  if (!tag) return;
+  const tag = lastScannedTag;
+  const act = selectedAction;
+  if (!tag || !act) return;
   fetch('/api/routes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag: tag, action: act })
   }).then(() => {
-    document.getElementById('add-row').value = '';
     pollRoutes();
   }).catch(() => {});
 }
@@ -360,6 +434,95 @@ function deleteRoute(tag) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag: tag })
   }).then(() => pollRoutes()).catch(() => {});
+}
+
+// ── RFID visual intersection flow ──
+let lastScannedTag = '';
+let selectedAction = '';
+const ACT_ARROWS = {straight:'↑', left:'←', right:'→', stop:'⏹', uturn:'↩'};
+const ACT_LABELS = {straight:'Đi thẳng', left:'Rẽ trái', right:'Rẽ phải', stop:'Dừng lại', uturn:'Quay đầu'};
+
+function assignAction(action) {
+  if (!lastScannedTag) return;
+  selectedAction = action;
+  // Visual: highlight selected direction
+  document.querySelectorAll('.dir-btn').forEach(b => b.classList.remove('selected'));
+  const dirMap = {straight:'dir-up', left:'dir-left', right:'dir-right', uturn:'dir-down', stop:'dir-stop'};
+  const btn = document.querySelector('.' + dirMap[action]);
+  if (btn) btn.classList.add('selected');
+  // Auto-save
+  addRoute();
+}
+
+function pollRoutes() {
+  fetch('/api/routes').then(r => r.json()).then(data => {
+    const routes = data.routes || {};
+
+    // Route cards
+    const body = document.getElementById('route-body');
+    const keys = Object.keys(routes);
+    if (keys.length === 0) {
+      body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-muted);">Chưa có lộ trình nào. Quét thẻ và bấm hướng để thêm.</div>';
+    } else {
+      body.innerHTML = keys.map(tag => {
+        const act = routes[tag];
+        return '<div class="route-card act-' + act + '">' +
+          '<div class="rc-arrow">' + (ACT_ARROWS[act] || '?') + '</div>' +
+          '<div style="flex:1"><div class="rc-tag">' + tag + '</div><div class="rc-label">' + (ACT_LABELS[act] || act) + '</div></div>' +
+          '<button class="rc-del" onclick="deleteRoute(\'' + tag + '\')" title="Xóa">🗑️</button>' +
+          '</div>';
+      }).join('');
+    }
+    document.getElementById('route-footer').textContent = keys.length > 0 ? '✅ ' + keys.length + ' lộ trình đã cấu hình' : '';
+
+    // Dashboard summary
+    let sum = 'Tổng: ' + keys.length + ' route(s)';
+    if (keys.length > 0) {
+      sum = keys.map(t => t + ' → ' + (ACT_ARROWS[routes[t]] || '?')).join('  |  ');
+    }
+    document.getElementById('route-summary').innerText = sum;
+
+    // Scan box + history
+    if (data.recent && data.recent.length > 0) {
+      const latest = data.recent[data.recent.length - 1];
+      const ago = Math.round((Date.now()/1000) - latest.time);
+      const agoText = ago < 60 ? ago + 's trước' : Math.round(ago/60) + ' phút trước';
+
+      // Update scan box
+      const scanBox = document.getElementById('rfid-scan-box');
+      scanBox.classList.add('scanned');
+      scanBox.innerHTML = '<div class="scan-tag">' + latest.tag + '</div><div class="scan-ago">' + agoText + '</div>';
+
+      // Show assign section
+      lastScannedTag = latest.tag;
+      const assignSec = document.getElementById('assign-section');
+      assignSec.classList.add('show');
+      document.getElementById('assign-tag').textContent = latest.tag;
+
+      // Highlight if already has route
+      const existingAct = routes[latest.tag];
+      document.querySelectorAll('.dir-btn').forEach(b => b.classList.remove('selected'));
+      if (existingAct) {
+        const dirMap = {straight:'dir-up', left:'dir-left', right:'dir-right', uturn:'dir-down', stop:'dir-stop'};
+        const btn = document.querySelector('.' + dirMap[existingAct]);
+        if (btn) btn.classList.add('selected');
+      }
+
+      // Tag history log
+      const logPanel = document.getElementById('tag-log-panel');
+      logPanel.style.display = 'block';
+      const history = data.recent.slice().reverse().slice(0, 6);
+      document.getElementById('tag-log').innerHTML = history.map(t => {
+        const a = Math.round((Date.now()/1000) - t.time);
+        const at = a < 60 ? a + 's' : Math.round(a/60) + 'p';
+        const act = routes[t.tag];
+        return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:0.85rem;">' +
+          '<span style="font-family:Courier New;font-weight:700;color:var(--accent);">' + t.tag + '</span>' +
+          (act ? '<span class="badge ' + act + '">' + (ACT_ARROWS[act] || '') + ' ' + (ACT_LABELS[act] || act) + '</span>' : '<span style="color:var(--text-muted);">chưa gán</span>') +
+          '<span style="margin-left:auto;color:var(--text-muted);font-size:0.75rem;">' + at + ' trước</span></div>';
+      }).join('');
+    }
+  }).catch(()=>{});
 }
 
 function updateMotorBar(id, val) {
@@ -449,24 +612,8 @@ function pollStatus() {
   });
 }
 
-function pollRoutes() {
-  fetch('/api/routes').then(r => r.json()).then(data => {
-    let tbody = '';
-    const routes = data.routes || {};
-    for(let tag in routes) {
-      let act = routes[tag];
-      tbody += '<tr><td>' + tag + '</td><td><span class="badge ' + act + '">' + act.toUpperCase() + '</span></td>' +
-               '<td><button class="btn-danger" onclick="deleteRoute(\'' + tag + '\')">Xóa</button></td></tr>';
-    }
-    document.getElementById('route-body').innerHTML = tbody;
-    document.getElementById('route-summary').innerText = 'Tổng: ' + Object.keys(routes).length + ' route(s)';
 
-    if(data.recent && data.recent.length > 0) {
-      const last = data.recent[data.recent.length-1];
-      document.getElementById('tag-log').innerText = last.tag;
-    }
-  }).catch(()=>{});
-}
+
 
 setInterval(pollStatus, 150);
 setInterval(pollRoutes, 1000);
@@ -616,7 +763,7 @@ class WebBridgeNode(Node):
 
         # ── HTTP Server (background thread) ───────────────────
         handler = partial(_Handler, self)
-        self._httpd = HTTPServer(('0.0.0.0', self.port), handler)
+        self._httpd = ThreadingHTTPServer(('0.0.0.0', self.port), handler)
         self._http_thread = threading.Thread(
             target=self._httpd.serve_forever, daemon=True
         )

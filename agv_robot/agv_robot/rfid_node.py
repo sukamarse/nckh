@@ -1,135 +1,78 @@
-"""rfid_node — Reads RFID tags from RDM6300 module via UART.
+"""rfid_node — Reads RFID tags from RC522 module via SPI.
 
-RDM6300 Protocol (125kHz EM4100 tags):
-  Packet: 0x02 | 10 ASCII hex (2 ver + 8 data) | 2 ASCII checksum | 0x03
-  Total: 14 bytes per packet.
+RC522 (MFRC522) — 13.56 MHz MIFARE reader:
+  Interface: SPI (SPI0, CE0 = GPIO8)
+  RST pin:   GPIO 25 (configurable)
+  Reads tag UID and publishes as hex string to /rfid_tag.
 
-Publishes tag ID (8 hex chars) to /rfid_tag with debounce.
+Requires: pip install mfrc522
+  (also needs spidev + RPi.GPIO, usually pre-installed on Pi OS)
 
-Requires: pip install pyserial
+SPI must be enabled: sudo raspi-config → Interface → SPI → Enable
+  Or: echo "dtparam=spi=on" >> /boot/firmware/config.txt
 """
 
 import time
+import threading
 
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 
 try:
-    import serial
+    from mfrc522 import SimpleMFRC522
+    _HAS_MFRC522 = True
 except ImportError:
-    serial = None
+    _HAS_MFRC522 = False
 
-
-class RDM6300Parser:
-    """Stateful parser for RDM6300 UART data stream.
-
-    Accumulates bytes, extracts valid packets, returns tag IDs.
-    """
-
-    STX = 0x02
-    ETX = 0x03
-    PACKET_LEN = 14   # STX + 12 data + ETX
-
-    def __init__(self):
-        self._buf = bytearray()
-
-    def feed(self, data: bytes) -> list:
-        """Feed raw bytes, return list of parsed tag IDs.
-
-        Returns:
-            List of tag ID strings (8 hex chars, uppercase).
-        """
-        self._buf.extend(data)
-        tags = []
-
-        while True:
-            # Find start marker
-            start = self._buf.find(bytes([self.STX]))
-            if start < 0:
-                self._buf.clear()
-                break
-
-            # Trim garbage before STX
-            if start > 0:
-                self._buf = self._buf[start:]
-
-            # Wait for complete packet
-            if len(self._buf) < self.PACKET_LEN:
-                break
-
-            # Check end marker
-            if self._buf[self.PACKET_LEN - 1] != self.ETX:
-                # Invalid packet, skip STX
-                self._buf = self._buf[1:]
-                continue
-
-            # Extract and validate
-            packet_str = self._buf[1:13].decode('ascii', errors='ignore')
-            self._buf = self._buf[self.PACKET_LEN:]
-
-            tag = self._validate(packet_str)
-            if tag:
-                tags.append(tag)
-
-        return tags
-
-    @staticmethod
-    def _validate(packet: str) -> str | None:
-        """Validate checksum and extract tag ID.
-
-        Packet format: VV DDDDDDDD CC  (all ASCII hex)
-          VV       = 2 char version
-          DDDDDDDD = 8 char tag data
-          CC       = 2 char XOR checksum of 5 raw bytes (VV+DD)
-
-        Returns:
-            Tag ID string (8 hex chars) or None if invalid.
-        """
-        if len(packet) != 12:
-            return None
-        try:
-            raw_bytes = bytes.fromhex(packet[:10])  # 5 bytes
-            expected_xor = 0
-            for b in raw_bytes:
-                expected_xor ^= b
-            actual_xor = int(packet[10:12], 16)
-
-            if expected_xor != actual_xor:
-                return None
-
-            return packet[2:10].upper()
-        except ValueError:
-            return None
+try:
+    import RPi.GPIO as GPIO
+    _HAS_GPIO = True
+except ImportError:
+    _HAS_GPIO = False
 
 
 class RFIDNode(Node):
-    """ROS 2 node for RDM6300 RFID reader.
-    
-    Gracefully handles serial port errors — retries every 5 seconds
-    instead of crashing, so the rest of the system keeps running.
+    """ROS 2 node for RC522 (MFRC522) RFID reader via SPI.
+
+    Uses a dedicated background thread for continuous fast polling.
+    When a card is detected, reads its UID and publishes to /rfid_tag.
+    Debounce prevents the same tag from being published repeatedly.
     """
 
     def __init__(self):
         super().__init__('rfid_node')
 
         # ── Parameters ────────────────────────────────────────
-        self.declare_parameter('serial_port', '/dev/ttyAMA2')
-        self.declare_parameter('baudrate', 9600)
         self.declare_parameter('debounce_sec', 2.0)
+        self.declare_parameter('poll_interval_ms', 5)  # ms between polls
 
-        self._port = self.get_parameter('serial_port').value
-        self._baud = self.get_parameter('baudrate').value
         self._debounce = self.get_parameter('debounce_sec').value
+        self._poll_interval = self.get_parameter('poll_interval_ms').value / 1000.0
 
-        # ── Serial (with retry) ───────────────────────────────
-        if serial is None:
-            raise RuntimeError('pyserial not installed: pip install pyserial')
+        # ── RC522 Reader ──────────────────────────────────────
+        self._reader = None
+        self._mfrc = None
 
-        self._serial = None
-        self._parser = RDM6300Parser()
-        self._last_retry = 0.0
-        self._connect_serial()
+        if not _HAS_MFRC522:
+            self.get_logger().error(
+                'mfrc522 not installed! Run: sudo pip3 install mfrc522'
+            )
+        else:
+            try:
+                self._reader = SimpleMFRC522()
+                self._mfrc = self._reader.READER
+                # Boost SPI speed: default is 1MHz, push to 4MHz
+                if hasattr(self._mfrc, 'spi'):
+                    try:
+                        self._mfrc.spi.max_speed_hz = 4_000_000
+                    except Exception:
+                        pass
+                self.get_logger().info(
+                    f'RFID node ready (RC522 SPI, poll={self._poll_interval*1000:.0f}ms)'
+                )
+            except Exception as e:
+                self.get_logger().error(f'RC522 init failed: {e}')
 
         # ── Debounce ──────────────────────────────────────────
         self._last_tag = ''
@@ -137,63 +80,75 @@ class RFIDNode(Node):
 
         # ── ROS Interfaces ────────────────────────────────────
         self._pub = self.create_publisher(String, '/rfid_tag', 10)
-        self.create_timer(0.01, self._poll_serial)  # 100 Hz polling
 
-    def _connect_serial(self):
-        """Try to open serial port. Log warning on failure instead of crashing."""
-        try:
-            self._serial = serial.Serial(self._port, self._baud, timeout=0.1)
-            self.get_logger().info(f'RFID node ready ({self._port} @ {self._baud}baud)')
-        except (serial.SerialException, OSError) as e:
-            self._serial = None
-            self.get_logger().warn(
-                f'RFID serial port not available ({self._port}): {e}. '
-                f'Will retry every 5s...'
-            )
+        # ── Background polling thread ─────────────────────────
+        self._running = True
+        self._poll_thread = threading.Thread(
+            target=self._poll_loop, daemon=True, name='rfid_poll'
+        )
+        self._poll_thread.start()
 
-    def _poll_serial(self):
-        """Poll serial port for new RFID data."""
-        # If serial is not connected, retry periodically
-        if self._serial is None:
-            now = time.time()
-            if now - self._last_retry > 5.0:
-                self._last_retry = now
-                self._connect_serial()
+    def _poll_loop(self):
+        """Continuous fast polling in background thread."""
+        if self._mfrc is None:
             return
 
-        try:
-            waiting = self._serial.in_waiting
-            if waiting <= 0:
-                return
-
-            raw = self._serial.read(waiting)
-            tags = self._parser.feed(raw)
-
-            now = time.time()
-            for tag in tags:
-                # Debounce: ignore same tag within debounce window
-                if tag == self._last_tag and (now - self._last_tag_time) < self._debounce:
+        while self._running:
+            try:
+                # PICC_REQIDL = only idle cards (not already selected)
+                (status, _) = self._mfrc.MFRC522_Request(self._mfrc.PICC_REQIDL)
+                if status != self._mfrc.MI_OK:
+                    time.sleep(self._poll_interval)
                     continue
 
-                self._last_tag = tag
+                # Anti-collision → get UID
+                (status, uid) = self._mfrc.MFRC522_Anticoll()
+                if status != self._mfrc.MI_OK:
+                    time.sleep(self._poll_interval)
+                    continue
+
+                # Halt the card so it doesn't re-trigger immediately
+                self._mfrc.MFRC522_SelectTag(uid)
+                self._mfrc.MFRC522_StopCrypto1()
+
+                # Convert UID to hex string
+                tag_hex = ''.join(f'{b:02X}' for b in uid if b != 0)
+                if not tag_hex:
+                    time.sleep(self._poll_interval)
+                    continue
+
+                now = time.time()
+
+                # Debounce
+                if tag_hex == self._last_tag and (now - self._last_tag_time) < self._debounce:
+                    time.sleep(self._poll_interval)
+                    continue
+
+                self._last_tag = tag_hex
                 self._last_tag_time = now
 
+                # Publish from thread (thread-safe for rclpy publisher)
                 msg = String()
-                msg.data = tag
+                msg.data = tag_hex
                 self._pub.publish(msg)
-                self.get_logger().info(f'RFID tag: {tag}')
+                self.get_logger().info(f'RFID tag: {tag_hex}')
 
-        except (serial.SerialException, OSError) as e:
-            self.get_logger().warn(f'RFID serial error: {e}. Will retry...')
-            try:
-                self._serial.close()
-            except Exception:
-                pass
-            self._serial = None
+            except Exception as e:
+                self.get_logger().warn(f'RC522 error: {e}')
+                time.sleep(0.5)  # Back off on error
+
+            time.sleep(self._poll_interval)
 
     def destroy_node(self):
-        if self._serial:
-            self._serial.close()
+        """Cleanup on shutdown."""
+        self._running = False
+        if self._poll_thread.is_alive():
+            self._poll_thread.join(timeout=1.0)
+        if _HAS_GPIO:
+            try:
+                GPIO.cleanup()
+            except Exception:
+                pass
         super().destroy_node()
 
 
