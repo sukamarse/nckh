@@ -189,6 +189,8 @@ class LogicCoreNode(Node):
         # ── State Machine ──────────────────────────────────────
         self._state = self.IDLE
         self._last_rfid_tag = ''
+        self._last_rfid_time = 0.0
+        self._rfid_pending = False
         self._turn_start = 0.0
         self._turn_dir = 0       # -1=left, +1=right
         self._lost_line_time = 0.0  # Track when line was lost
@@ -307,6 +309,13 @@ class LogicCoreNode(Node):
         if self._state == self.AT_INTERSECTION:
             elapsed = now - self._intersection_time
 
+            # Check pending RFID tag (quét trước khi vào intersection)
+            if getattr(self, '_rfid_pending', False) and self._last_rfid_tag:
+                self.get_logger().info(f'Using pending RFID tag: {self._last_rfid_tag}')
+                self._rfid_pending = False
+                self._execute_route(self._last_rfid_tag)
+                return
+
             # Timeout: tự đi thẳng nếu không quét được thẻ RFID
             if elapsed > self._intersection_timeout:
                 self.get_logger().info('Intersection timeout → go straight')
@@ -341,9 +350,10 @@ class LogicCoreNode(Node):
                 self._state = self.AT_INTERSECTION
                 self._intersection_time = now
                 
-                # Check if we recently scanned a tag (within last 1.5 seconds)
-                if hasattr(self, '_last_rfid_time') and (now - self._last_rfid_time < 1.5):
-                    self.get_logger().info('Using recently scanned tag')
+                # Check if we have a pending RFID tag (scanned before intersection detected)
+                if getattr(self, '_rfid_pending', False) and self._last_rfid_tag:
+                    self.get_logger().info(f'Using pending RFID tag: {self._last_rfid_tag}')
+                    self._rfid_pending = False
                     self._execute_route(self._last_rfid_tag)
                     return
                 
@@ -403,24 +413,41 @@ class LogicCoreNode(Node):
     # ── RFID Handler ──────────────────────────────────────────
 
     def _on_rfid(self, msg: String):
-        """Handle RFID tag — lookup route table at intersection."""
+        """Handle RFID tag — execute route action immediately."""
         tag = msg.data
         self._last_rfid_tag = tag
         self._last_rfid_time = time.monotonic()
         self.get_logger().info(f'RFID tag: {tag} (state={self._state})')
 
-        if self._state == self.AT_INTERSECTION:
-            self._execute_route(tag)
+        # Execute in any auto state: FOLLOWING_LINE or AT_INTERSECTION
+        if self._state in (self.FOLLOWING_LINE, self.AT_INTERSECTION):
+            action = self._route_table.get(tag)
+            if action is not None:
+                # Tag has assigned action → execute immediately
+                self.get_logger().info(f'RFID EXECUTE NOW: {tag} → {action}')
+                self._execute_route(tag)
+            else:
+                # Tag not in route table → ignore (keep following line)
+                self.get_logger().info(f'Tag {tag} not in route table, ignoring')
+        else:
+            # MANUAL, STOPPED, TURNING etc → just buffer
+            self._rfid_pending = True
 
     def _execute_route(self, tag: str):
         action = self._route_table.get(tag, 'straight')
-        self.get_logger().info(f'Tag {tag} → action: {action}')
+        self.get_logger().info(
+            f'EXECUTE: tag={tag}, action={action}, '
+            f'route_table={self._route_table}'
+        )
 
         if action == 'left':
+            self._intersection_cooldown = time.monotonic()
             self.turn(-1)
         elif action == 'right':
+            self._intersection_cooldown = time.monotonic()
             self.turn(1)
         elif action == 'uturn':
+            self._intersection_cooldown = time.monotonic()
             self.turn(-1)  # U-turn sử dụng turn trái
         elif action == 'stop':
             self.stop()

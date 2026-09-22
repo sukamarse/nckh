@@ -89,22 +89,33 @@ class RFIDNode(Node):
         self._poll_thread.start()
 
     def _poll_loop(self):
-        """Continuous fast polling in background thread."""
+        """Continuous polling in background thread."""
         if self._mfrc is None:
             return
+
+        no_card_count = 0  # Count consecutive polls with no card
 
         while self._running:
             try:
                 # PICC_REQIDL = only idle cards (not already selected)
                 (status, _) = self._mfrc.MFRC522_Request(self._mfrc.PICC_REQIDL)
                 if status != self._mfrc.MI_OK:
-                    time.sleep(self._poll_interval)
+                    no_card_count += 1
+                    # After ~1 second of no card → reset last_tag
+                    # so the SAME card can be read again if removed & replaced
+                    if no_card_count > 50:  # 50 * 20ms = 1s
+                        if self._last_tag:
+                            self._last_tag = ''
+                            no_card_count = 0
+                    time.sleep(0.02)  # 20ms when idle (50Hz) — saves CPU
                     continue
+
+                no_card_count = 0  # Card present
 
                 # Anti-collision → get UID
                 (status, uid) = self._mfrc.MFRC522_Anticoll()
                 if status != self._mfrc.MI_OK:
-                    time.sleep(self._poll_interval)
+                    time.sleep(0.02)
                     continue
 
                 # Halt the card so it doesn't re-trigger immediately
@@ -114,28 +125,30 @@ class RFIDNode(Node):
                 # Convert UID to hex string
                 tag_hex = ''.join(f'{b:02X}' for b in uid if b != 0)
                 if not tag_hex:
-                    time.sleep(self._poll_interval)
+                    time.sleep(0.02)
                     continue
 
-                now = time.time()
-
-                # Debounce
-                if tag_hex == self._last_tag and (now - self._last_tag_time) < self._debounce:
-                    time.sleep(self._poll_interval)
+                # Only publish if it's a DIFFERENT tag than last time
+                # Same tag won't re-publish until it's removed and placed again
+                if tag_hex == self._last_tag:
+                    time.sleep(0.1)  # Card still on reader, slow down
                     continue
 
                 self._last_tag = tag_hex
-                self._last_tag_time = now
+                self._last_tag_time = time.time()
 
-                # Publish from thread (thread-safe for rclpy publisher)
+                # Publish
                 msg = String()
                 msg.data = tag_hex
                 self._pub.publish(msg)
                 self.get_logger().info(f'RFID tag: {tag_hex}')
 
+                # Wait a bit after successful read
+                time.sleep(0.3)
+
             except Exception as e:
                 self.get_logger().warn(f'RC522 error: {e}')
-                time.sleep(0.5)  # Back off on error
+                time.sleep(0.5)
 
             time.sleep(self._poll_interval)
 
