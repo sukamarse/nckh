@@ -129,6 +129,7 @@ class LogicCoreNode(Node):
     IDLE            = 'IDLE'
     FOLLOWING_LINE  = 'FOLLOWING_LINE'
     AT_INTERSECTION = 'AT_INTERSECTION'
+    BRAKING         = 'BRAKING'
     TURNING         = 'TURNING'
     STOPPED         = 'STOPPED'
     MANUAL          = 'MANUAL'
@@ -191,12 +192,15 @@ class LogicCoreNode(Node):
         self._last_rfid_tag = ''
         self._last_rfid_time = 0.0
         self._rfid_pending = False
+        self._rfid_cooldown = 0.0   # Ignore RFID for N seconds after action
+        self._brake_start = 0.0     # Timestamp when braking started
         self._turn_start = 0.0
         self._turn_dir = 0       # -1=left, +1=right
         self._lost_line_time = 0.0  # Track when line was lost
         self._intersection_time = 0.0
         self._intersection_cooldown = 0.0  # Prevent re-trigger after leaving intersection
         self._last_position = 0.0  # Track last known line position for recovery
+        self._auto_speed_factor = 1.0  # Use full base_speed configured in yaml
 
         # ── Publishers ─────────────────────────────────────────
         self._pub_cmd   = self.create_publisher(String, '/cmd_pwm', 10)
@@ -285,6 +289,18 @@ class LogicCoreNode(Node):
 
         # ── IDLE / STOPPED: publish state only, no motor cmd ──
         if self._state in (self.IDLE, self.STOPPED):
+            self._publish_state(sensors, 0.0, 0.0)
+            return
+
+        # ── BRAKING: stop briefly to kill momentum before turn ──
+        if self._state == self.BRAKING:
+            elapsed = now - self._brake_start
+            self._cmd(0, 0)  # Hold motors stopped
+            if elapsed >= 0.3:  # 300ms brake
+                # Braking done → start actual turn
+                self._state = self.TURNING
+                self._turn_start = time.monotonic()
+                self.get_logger().info(f'Brake done → TURNING {"left" if self._turn_dir < 0 else "right"}')
             self._publish_state(sensors, 0.0, 0.0)
             return
 
@@ -394,11 +410,10 @@ class LogicCoreNode(Node):
                 self._last_position = position  # Remember direction
 
             # ── Dynamic Speed: smooth linear slowdown on curves ──
-            # Smooth curve: speed = base * max(0.2, 1.0 - 0.4 * |pos|)
-            # pos=0 → 100%, pos=1 → 60%, pos=1.5 → 40%, pos=2 → 20%
+            # Smooth curve: speed = base * factor * max(0.2, 1.0 - 0.4 * |pos|)
             abs_pos = abs(position)
             speed_factor = max(0.2, 1.0 - 0.4 * abs_pos)
-            effective_speed = int(self._base_speed * speed_factor)
+            effective_speed = int(self._base_speed * self._auto_speed_factor * speed_factor)
 
             # PID
             error = position   # Positive position (line right) → steer right
@@ -417,7 +432,13 @@ class LogicCoreNode(Node):
         tag = msg.data
         self._last_rfid_tag = tag
         self._last_rfid_time = time.monotonic()
+        now = time.monotonic()
         self.get_logger().info(f'RFID tag: {tag} (state={self._state})')
+
+        # Cooldown: ignore RFID for a few seconds after executing an action
+        if now < self._rfid_cooldown:
+            self.get_logger().info(f'RFID cooldown active, ignoring tag')
+            return
 
         # Execute in any auto state: FOLLOWING_LINE or AT_INTERSECTION
         if self._state in (self.FOLLOWING_LINE, self.AT_INTERSECTION):
@@ -425,6 +446,11 @@ class LogicCoreNode(Node):
             if action is not None:
                 # Tag has assigned action → execute immediately
                 self.get_logger().info(f'RFID EXECUTE NOW: {tag} → {action}')
+                # Set cooldown: 3s for turns, 1s for stop
+                if action in ('left', 'right', 'uturn'):
+                    self._rfid_cooldown = now + 3.0
+                elif action == 'stop':
+                    self._rfid_cooldown = now + 1.0
                 self._execute_route(tag)
             else:
                 # Tag not in route table → ignore (keep following line)
@@ -482,11 +508,13 @@ class LogicCoreNode(Node):
         self.get_logger().info('■ Stopped')
 
     def turn(self, direction: int):
-        """Initiate a turn. direction: -1=left, +1=right."""
-        self._state = self.TURNING
+        """Initiate a turn. direction: -1=left, +1=right.
+        Goes through BRAKING → TURNING to kill momentum first."""
+        self._state = self.BRAKING
         self._turn_dir = direction
-        self._turn_start = time.monotonic()
-        self.get_logger().info(f'↻ Turning {"left" if direction < 0 else "right"}')
+        self._brake_start = time.monotonic()
+        self._cmd(0, 0)  # Stop motors immediately
+        self.get_logger().info(f'⏸ Braking before {"left" if direction < 0 else "right"} turn')
 
     # ── Web Command Handler ───────────────────────────────────
 

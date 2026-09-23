@@ -11,7 +11,7 @@ logic_core:
     kd: 3.0
 
     # --- Motor ---
-    base_speed: 70          # Tốc độ cơ bản (0-100)
+    base_speed: 65          # Tốc độ cơ bản (0-100) — tương đương mức 65 ở manual
 
     # --- Line Sensor GPIO ---
     # Thứ tự: trái ngoài → phải ngoài
@@ -24,8 +24,8 @@ logic_core:
     loop_rate: 50.0         # Hz
 
     # --- Turn ---
-    turn_speed: 85
-    turn_duration: 0.8      # giây
+    turn_speed: 70          # Tăng tốc độ rẽ tương ứng
+    turn_duration: 0.6      # giây
 
     # --- RFID Route Table ---
     # Mảng song song: rfid_tags[i] → rfid_actions[i]
