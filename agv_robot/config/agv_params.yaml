@@ -11,7 +11,7 @@ logic_core:
     kd: 3.0
 
     # --- Motor ---
-    base_speed: 72          # Tăng 10% tốc độ chạy thẳng (65 -> 72)
+    base_speed: 65          # Tốc độ chạy thẳng 65
 
     # --- Line Sensor GPIO ---
     # Thứ tự: trái ngoài → phải ngoài
@@ -24,8 +24,8 @@ logic_core:
     loop_rate: 50.0         # Hz
 
     # --- Turn ---
-    turn_speed: 55          # Đủ khỏe cho 4WD, xoay mượt và dễ bắt line
-    turn_duration: 0.70     # giây (góc 90 độ chuẩn)
+    turn_speed: 75          # Tốc độ rẽ & tìm line 75
+    turn_duration: 0.58     # giây (kết hợp cảm biến bắt line thông minh)
     pre_turn_duration: 0.0  # RFID đặt sau dò line nên khi quét trúng là tâm xe đã ở ngã rẽ -> rẽ ngay!
 
     # --- RFID Route Table ---

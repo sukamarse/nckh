@@ -142,13 +142,13 @@ class LogicCoreNode(Node):
         self.declare_parameter('kp', 30.0)
         self.declare_parameter('ki', 0.0)
         self.declare_parameter('kd', 10.0)
-        self.declare_parameter('base_speed', 40)
+        self.declare_parameter('base_speed', 65)
         self.declare_parameter('gpio_pins', [17, 27, 22, 23, 24])
         self.declare_parameter('gpio_chip', 'gpiochip0')
         self.declare_parameter('invert_sensors', True)
         self.declare_parameter('sensor_weights', [-2.0, -1.0, 0.0, 1.0, 2.0])
         self.declare_parameter('loop_rate', 50.0)
-        self.declare_parameter('turn_speed', 44)
+        self.declare_parameter('turn_speed', 75)
         self.declare_parameter('turn_duration', 0.75)
         self.declare_parameter('pre_turn_duration', 0.6)
 
@@ -204,7 +204,7 @@ class LogicCoreNode(Node):
         self._intersection_time = 0.0
         self._intersection_cooldown = 0.0  # Prevent re-trigger after leaving intersection
         self._last_position = 0.0  # Track last known line position for recovery
-        self._auto_speed_factor = 0.55  # 55% of manual speed (+10% faster on straight line)
+        self._auto_speed_factor = 1.0  # 100% của base_speed=65 (bằng tốc độ 65 bên Manual)
         self._turn_multiplier = 1.0  # 1.0 for 90° turns, 2.0 for 180° uturn
 
         # ── Publishers ─────────────────────────────────────────
@@ -324,16 +324,26 @@ class LogicCoreNode(Node):
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── TURNING: quay tại giao lộ kết hợp bắt mắt giữa ────
+        # ── TURNING: quay tại giao lộ kết hợp bắt mắt đúng hướng ──
         if self._state == self.TURNING:
             elapsed = now - self._turn_start
-            target_duration = self._turn_duration * self._turn_multiplier
-            # - Rẽ 90° (multiplier=1): sau 55% thời gian (~0.38s), hễ 3 mắt giữa chạm line là bắt ngay
-            # - Quay đầu 180° (multiplier=2): sau 170% thời gian (~1.19s) để bỏ qua nhánh ngang 90°
-            min_turn = self._turn_duration * (0.55 if self._turn_multiplier <= 1.0 else 1.70)
-            max_turn = target_duration * 1.05
+            # - Rẽ 90° (multiplier=1): quay tối thiểu 0.40s (~68% của 0.58s) để thoát hẳn nhánh cũ
+            # - Quay đầu 180° (multiplier=2): quay tối thiểu 0.60s rồi bắt vạch đơn
+            min_turn = self._turn_duration * (0.68 if self._turn_multiplier <= 1.0 else 1.03)
+            max_turn = self._turn_duration * (1.12 if self._turn_multiplier <= 1.0 else 1.70)
 
-            center_hit = (len(sensors) >= 4 and (sensors[1] or sensors[2] or sensors[3]))
+            active_count = sum(sensors)
+            # QUAN TRỌNG:
+            # - Nếu đang rẽ PHẢI (_turn_dir > 0): vạch mới đi từ phải vào tâm (mắt 2 hoặc 3 sáng, mắt 0 trái ngoài PHẢI tắt!)
+            #   Tránh lỗi [1, 1, 0, 0, 0] (vạch cũ bên trái) làm ngắt sớm cú rẽ phải!
+            # - Nếu đang rẽ TRÁI (_turn_dir < 0): vạch mới đi từ trái vào tâm (mắt 2 hoặc 1 sáng, mắt 4 phải ngoài PHẢI tắt!)
+            if len(sensors) >= 5 and (1 <= active_count <= 2):
+                if self._turn_dir > 0:
+                    center_hit = (sensors[0] == 0) and (sensors[2] == 1 or sensors[3] == 1)
+                else:
+                    center_hit = (sensors[4] == 0) and (sensors[2] == 1 or sensors[1] == 1)
+            else:
+                center_hit = False
 
             should_finish = (
                 (elapsed >= min_turn and center_hit) or
@@ -358,7 +368,7 @@ class LogicCoreNode(Node):
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── AT_INTERSECTION: đi thẳng qua ngã T chờ RFID phía sau quét thẻ ─
+        # ── AT_INTERSECTION: chỉ đi thẳng chờ RFID khi vừa qua vạch ngang chữ T ─
         if self._state == self.AT_INTERSECTION:
             elapsed = now - self._intersection_time
 
@@ -369,82 +379,64 @@ class LogicCoreNode(Node):
                 self._execute_route(self._last_rfid_tag)
                 return
 
-            # Timeout: hết 1.2s không có thẻ RFID thì về lại FOLLOWING_LINE
-            if elapsed > self._intersection_timeout:
-                self.get_logger().info('Intersection timeout → FOLLOWING_LINE')
+            active_count = sum(sensors)
+            # Nếu còn thấy vạch đơn (1..3 mắt) hoặc trước đó đang ôm góc L (|last_pos| >= 0.5)
+            # -> Thoát AT_INTERSECTION ngay lập tức để FOLLOWING_LINE dùng PID ôm cua!
+            if (1 <= active_count <= 3) or (active_count == 0 and abs(self._last_position) >= 0.5) or (elapsed > 0.65):
                 self._state = self.FOLLOWING_LINE
-                self._pid.reset()
                 self._intersection_cooldown = now
-                self._publish_state(sensors, 0.0, 0.0)
+                # Không return ở đây — rơi thẳng xuống khối FOLLOWING_LINE bên dưới để xử lý PID ngay trong tick này!
+            else:
+                # Đang đi thẳng qua ngã ba chữ T (active_count >= 4 hoặc vừa lố qua khoảng trắng với |last_pos| < 0.5)
+                # -> Đi thẳng thêm tối đa 0.65s để đầu đọc RFID phía sau chạm thẻ
+                self._cmd(auto_base, auto_base)
+                self._publish_state(sensors, 0.0, 0.0, auto_base, auto_base)
                 return
-
-            # Vì RFID đặt sau mắt dò line: khi mắt dò line vừa chạm ngã ba chữ T (5 mắt đen)
-            # rồi lố qua khoảng trắng phía trước, xe PHẢI đi thẳng đều để đầu đọc RFID phía sau
-            # tiến lên đúng vị trí thẻ RFID!
-            self._cmd(auto_base, auto_base)
-            self._publish_state(sensors, 0.0, 0.0, auto_base, auto_base)
-            return
 
         # ── FOLLOWING_LINE: PID control ───────────────────────
         if self._state == self.FOLLOWING_LINE:
-            # Check for T-junction intersection (with cooldown to prevent re-trigger)
-            if self._is_intersection(sensors) and (now - self._intersection_cooldown > 1.0):
-                self.get_logger().info('Intersection detected → AT_INTERSECTION')
+            # Chỉ vào AT_INTERSECTION khi đi thẳng vào ngã T (5 mắt đen và trước đó xe đang đi thẳng |last_pos| < 0.6)
+            if self._is_intersection(sensors) and abs(self._last_position) < 0.6 and (now - self._intersection_cooldown > 1.0):
+                self.get_logger().info('T-Intersection detected → AT_INTERSECTION')
                 self._state = self.AT_INTERSECTION
                 self._intersection_time = now
                 
-                # Check if we have a pending RFID tag (scanned before intersection detected)
                 if getattr(self, '_rfid_pending', False) and self._last_rfid_tag:
                     self.get_logger().info(f'Using pending RFID tag: {self._last_rfid_tag}')
                     self._rfid_pending = False
                     self._execute_route(self._last_rfid_tag)
                     return
                 
-                self._publish_state(sensors, 0.0, 0.0)
+                self._cmd(auto_base, auto_base)
+                self._publish_state(sensors, 0.0, 0.0, auto_base, auto_base)
                 return
 
             position = self._calc_position(sensors)
 
             if position is None:
-                # Line lost — Grace Period trước khi quét lắc tìm line
+                # Line lost: Xoay tại chỗ ngay lập tức để bắt lại góc L hoặc quay đầu ở điểm đích
+                # (Không chạy thẳng tiếp theo quán tính để tránh vọt lố góc L!)
                 if self._lost_line_time == 0.0:
                     self._lost_line_time = now
+                    self.get_logger().warn(f'Line lost (last_pos={self._last_position:.2f}) → Immediate pivot to catch line...')
 
-                grace_elapsed = now - self._lost_line_time
-
-                if grace_elapsed < self._grace_period:
-                    # GRACE PERIOD: giữ lực lái PID để ôm cua
-                    error = self._last_position
-                    pid_output = self._pid.compute(error, dt)
-                    left = max(-60, min(60, int(auto_base + pid_output)))
-                    right = max(-60, min(60, int(auto_base - pid_output)))
-                    self._cmd(left, right)
-                    self._publish_state(sensors, self._last_position, pid_output, left, right)
-                    return
+                search_speed = int(self._turn_speed)  # 75 PWM (bằng tốc độ 75 manual khi quẹo)
+                # Nếu vừa mất line ở góc cua trái (last_pos < -0.4) thì xoay trái, còn lại xoay phải
+                if self._last_position < -0.4:
+                    self._cmd(-search_speed, search_speed)
                 else:
-                    # Hết grace period → Quét lắc qua lại (Pendulum Sweep) thay vì xoay vòng tròn 360°!
-                    search_elapsed = grace_elapsed - self._grace_period
-                    if search_elapsed < 0.05:
-                        self.get_logger().warn(f'Line lost (last_pos={self._last_position:.2f}) → Pendulum searching...')
-                    search_speed = 52
-                    primary_dir = 1 if self._last_position >= 0 else -1
-                    # 0.0 -> 0.65s: xoay hướng chính; 0.65 -> 1.85s: quét ngược lại; sau đó lặp lại
-                    cycle = search_elapsed % 2.4
-                    sweep_dir = primary_dir if (cycle < 0.65 or cycle >= 1.85) else -primary_dir
-                    if sweep_dir > 0:
-                        self._cmd(search_speed, -search_speed)
-                    else:
-                        self._cmd(-search_speed, search_speed)
-                    self._publish_state(sensors, 0.0, 0.0)
-                    return
+                    self._cmd(search_speed, -search_speed)
+                self._publish_state(sensors, 0.0, 0.0)
+                return
             else:
                 self._lost_line_time = 0.0  # Reset lost timer
-                self._last_position = position  # Remember direction
+                if sum(sensors) <= 3:
+                    self._last_position = position  # Chỉ cập nhật hướng khi thấy vạch đơn (tránh vạch ngang làm xoá hướng góc L)
 
             # ── Dynamic Speed: smooth linear slowdown on curves ──
-            # Smooth curve: speed = base * factor * max(0.3, 1.0 - 0.35 * |pos|)
+            # Smooth curve: speed = base * factor * max(0.35, 1.0 - 0.35 * |pos|)
             abs_pos = abs(position)
-            speed_factor = max(0.3, 1.0 - 0.35 * abs_pos)
+            speed_factor = max(0.35, 1.0 - 0.35 * abs_pos)
             effective_speed = int(auto_base * speed_factor)
 
             # PID (100% lực lái để thắng ma sát trượt ngang của 4 bánh 4WD)
@@ -509,7 +501,7 @@ class LogicCoreNode(Node):
         elif action == 'uturn':
             self._intersection_cooldown = time.monotonic()
             self._turn_multiplier = 2.0  # 180° = 2x turn_duration
-            self.turn(-1)  # U-turn quay tại chỗ 180°
+            self.turn(1)   # U-turn quay phải 180° đồng bộ với hướng tìm line
         elif action == 'stop':
             self.stop()
         else:  # 'straight' hoặc tag không có trong bảng

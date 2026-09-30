@@ -207,7 +207,10 @@ class GraphManager:
         """Generate route table from a Dijkstra path.
 
         For each node in the path, determines which direction (action)
-        leads to the next node. The final node gets 'stop'.
+        leads to the next node. For intermediate T-junction nodes (i > 0),
+        automatically resolves relative turn direction based on which branch
+        the robot entered from vs which branch it exits to.
+        The final node gets 'stop'.
 
         Returns:
             dict: {tag_id: action} ready to be used as route table.
@@ -219,15 +222,51 @@ class GraphManager:
         for i in range(len(path) - 1):
             current = path[i]
             next_node = path[i + 1]
+            neighbors = self._nodes[current].get('neighbors', {})
 
-            # Find which direction at 'current' leads to 'next_node'
-            for direction, edge in self._nodes[current].get('neighbors', {}).items():
+            # Find stored direction from 'current' to 'next_node'
+            dir_to_next = None
+            for direction, edge in neighbors.items():
                 if edge['node'] == next_node:
-                    route[current] = direction
+                    dir_to_next = direction
                     break
+
+            action = dir_to_next or 'straight'
+
+            # For intermediate intersections (i > 0), resolve relative turn
+            # based on which branch 'prev_node' came from:
+            if i > 0:
+                prev_node = path[i - 1]
+                dir_to_prev = None
+                for direction, edge in neighbors.items():
+                    if edge['node'] == prev_node:
+                        dir_to_prev = direction
+                        break
+
+                if dir_to_prev in ('left', 'right'):
+                    if dir_to_next in ('uturn', 'straight'):
+                        # Returning from a side branch back into the main stem:
+                        # came from left branch -> turn right; came from right branch -> turn left
+                        action = 'right' if dir_to_prev == 'left' else 'left'
+                    elif dir_to_next in ('left', 'right') and dir_to_next != dir_to_prev:
+                        # Crossing straight between opposite branches of a T-junction
+                        action = 'straight'
+
+            route[current] = action
 
         # Destination = stop
         route[path[-1]] = 'stop'
+
+        # Safety: For any dead-end node in the graph NOT on the path,
+        # set its action to 'uturn' so if the robot was heading toward
+        # a dead-end (e.g. End_B or End_C) when a new route was chosen,
+        # it will U-turn at that dead-end instead of ignoring the tag and driving off!
+        for node_id, node_data in self._nodes.items():
+            if node_id not in route:
+                neighbors = node_data.get('neighbors', {})
+                if len(neighbors) == 1 or set(neighbors.keys()) == {'uturn'}:
+                    route[node_id] = 'uturn'
+
         return route
 
     def find_path_and_route(self, start, end):

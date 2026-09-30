@@ -1503,7 +1503,9 @@ class _Handler(BaseHTTPRequestHandler):
 
                 route = result.get('route', {})
                 if route:
-                    # Apply route table
+                    # Apply route table and remember active destination/path
+                    self.node._active_target = end
+                    self.node._active_path = result.get('path', []) or []
                     self.node._route_table = route
                     self.node._save_routes()
                     self.node._publish_route_table()
@@ -1714,9 +1716,37 @@ class WebBridgeNode(Node):
             self.robot_state = msg.data
 
     def _on_rfid(self, msg: String):
-        self.last_rfid = msg.data
-        self._recent_tags.append({'tag': msg.data, 'time': time.time()})
+        tag = msg.data.strip().upper()
+        self.last_rfid = tag
+        self._recent_tags.append({'tag': tag, 'time': time.time()})
         self._recent_tags = self._recent_tags[-10:]  # Keep last 10
+
+        # Dynamic Rerouting: find active destination from _active_target or 'stop' entry in _route_table
+        target = getattr(self, '_active_target', None)
+        if not target:
+            for k, v in self._route_table.items():
+                if v == 'stop':
+                    target = k
+                    break
+
+        active_path = getattr(self, '_active_path', [])
+        if target and tag in self._graph._nodes:
+            if tag == target:
+                self._active_target = None
+                self._active_path = []
+            elif self._route_table.get(tag) == 'uturn' or tag not in active_path:
+                # Robot just hit a dead-end / uturn node or off-path node -> recalculate exact path from 'tag' to 'target'!
+                res = self._graph.find_path_and_route(tag, target)
+                new_route = res.get('route', {})
+                if new_route:
+                    self._active_target = target
+                    self._active_path = res.get('path', []) or []
+                    self._route_table = new_route
+                    self._save_routes()
+                    self._publish_route_table()
+                    self.get_logger().info(
+                        f'🔄 Dynamic reroute from {tag} → {target}: {new_route}'
+                    )
 
     # ── Cleanup ───────────────────────────────────────────────
 
