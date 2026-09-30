@@ -20,6 +20,7 @@ from functools import partial
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
+from agv_robot.graph_manager import GraphManager
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -258,6 +259,64 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
   .dpad { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(3, 60px); }
   .scan-tag { font-size: 1rem; letter-spacing: 0.05em; }
 }
+
+/* ── Navigation Map Page ──────────────────────────────── */
+.nav-map { position: relative; width: 100%; }
+.nav-status-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; padding: 14px 18px; background: linear-gradient(135deg, #0f172a, #1e293b); border: 1px solid var(--border); border-radius: 12px; }
+.nav-status-bar .pos-block { display: flex; align-items: center; gap: 10px; }
+.nav-status-bar .pos-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse-dot 2s infinite; }
+.nav-status-bar .pos-label { font-size: 0.82rem; color: var(--text-muted); }
+.nav-status-bar .pos-value { font-weight: 700; font-size: 1.05rem; color: var(--green); }
+.nav-status-bar .pos-unknown .pos-dot { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+.nav-status-bar .pos-unknown .pos-value { color: var(--yellow); }
+.nav-status-bar .mission-msg { flex: 1; text-align: right; font-size: 0.9rem; min-width: 120px; }
+@keyframes pulse-dot { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.5; transform:scale(1.4); } }
+
+.nav-canvas { background: linear-gradient(180deg, #0c1322 0%, #111827 100%); border: 1px solid var(--border); border-radius: 12px; position: relative; width: 100%; height: 500px; overflow: hidden; box-shadow: inset 0 2px 12px rgba(0,0,0,0.4); }
+.nav-canvas svg { width: 100%; height: 100%; }
+.nav-canvas svg text { pointer-events: none; user-select: none; }
+
+/* Node styles in SVG */
+.nav-canvas svg .node-circle { cursor: pointer; transition: r 0.2s, opacity 0.2s; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3)); }
+.nav-canvas svg .node-circle:hover { opacity: 1 !important; }
+.nav-canvas svg .node-label { font-family: system-ui, sans-serif; }
+
+/* Edge / track styles */
+.nav-canvas svg .track-line { stroke-linecap: round; }
+.nav-canvas svg .track-bg { stroke: #1e3a5f; stroke-width: 6; opacity: 0.4; stroke-linecap: round; }
+.nav-canvas svg .track-path { stroke: var(--green); stroke-width: 5; stroke-dasharray: 12 6; animation: dash-flow 1s linear infinite; stroke-linecap: round; }
+@keyframes dash-flow { to { stroke-dashoffset: -18; } }
+
+/* Path info bar */
+.nav-path-info { display: none; margin-top: 12px; padding: 14px 18px; background: var(--card); border: 1px solid var(--green); border-radius: 10px; }
+.nav-path-info.show { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.nav-path-info .pi-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; }
+.nav-path-info .pi-node { padding: 4px 10px; background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 6px; font-size: 0.85rem; font-weight: 600; color: var(--green); }
+.nav-path-info .pi-arrow { color: var(--text-muted); font-size: 0.8rem; }
+
+/* Edit panel (hidden by default) */
+.nav-edit-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 8px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; color: var(--text-muted); font-size: 0.82rem; cursor: pointer; transition: all 0.2s; }
+.nav-edit-toggle:hover { border-color: var(--accent); color: white; }
+.nav-edit-panel { display: none; margin-top: 10px; padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
+.nav-edit-panel.show { display: block; }
+.nav-edit-panel .edit-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.nav-edit-panel .edit-toolbar .btn-primary { padding: 7px 12px; font-size: 0.82rem; }
+.nav-edit-panel .edit-toolbar .btn-primary.active-tool { background: var(--green); }
+/* Edge dialog */
+.edge-dialog { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--card); border: 2px solid var(--accent); border-radius: 12px; padding: 20px; z-index: 50; min-width: 260px; box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+.edge-dialog.show { display: block; }
+.edge-dialog h3 { margin-bottom: 12px; font-size: 1rem; }
+.edge-dialog label { display: block; margin: 8px 0 4px; font-size: 0.85rem; color: var(--text-muted); }
+.edge-dialog .edge-dir-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.edge-dialog .edge-dir-btn { padding: 8px 14px; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+.edge-dialog .edge-dir-btn.sel { background: var(--accent); color: white; border-color: var(--accent); }
+.edge-dialog .edge-actions { display: flex; gap: 8px; margin-top: 14px; }
+
+@media (max-width: 768px) {
+  .nav-canvas { height: 380px; }
+  .nav-status-bar { padding: 10px 14px; gap: 8px; }
+  .nav-edit-panel .edit-toolbar .btn-primary { padding: 6px 9px; font-size: 0.78rem; }
+}
 </style>
 </head>
 <body>
@@ -267,7 +326,7 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
   <div class="nav">
     <div class="nav-item active" onclick="showPage('dash',this)">📊 Dashboard</div>
     <div class="nav-item" onclick="showPage('ctrl',this)">🎮 Điều khiển</div>
-    <div class="nav-item" onclick="showPage('rfid',this)">🏷️ RFID</div>
+    <div class="nav-item" onclick="showPage('map',this)">🗺️ Điều hướng</div>
   </div>
   <div class="conn-status">
     <div id="conn-pulse" class="pulse"></div>
@@ -418,6 +477,79 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
         <div class="panel-title">🗺️ Bảng lộ trình</div>
         <div class="route-cards" id="route-body"></div>
         <div class="route-count" id="route-footer"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAVIGATION MAP -->
+  <div id="page-map" class="page">
+    <div class="nav-map">
+      <!-- Status Bar -->
+      <div class="nav-status-bar">
+        <div class="pos-block" id="pos-block">
+          <div class="pos-dot"></div>
+          <div>
+            <div class="pos-label">Vị trí robot</div>
+            <div class="pos-value" id="current-pos">Chưa xác định</div>
+          </div>
+        </div>
+        <div class="mission-msg" id="mission-status"></div>
+      </div>
+
+      <!-- SVG Map Canvas -->
+      <div class="nav-canvas" id="nav-canvas">
+        <svg id="graph-svg" viewBox="0 0 800 500"></svg>
+        <div id="edge-dialog" class="edge-dialog">
+          <h3>🔗 Tạo Edge</h3>
+          <div id="edge-info" style="font-size:0.85rem;color:var(--text-muted);margin-bottom:8px;"></div>
+          <label>Hướng đi (tại node nguồn):</label>
+          <div class="edge-dir-btns">
+            <button class="edge-dir-btn" onclick="selEdgeDir('straight')">↑ Thẳng</button>
+            <button class="edge-dir-btn" onclick="selEdgeDir('left')">← Trái</button>
+            <button class="edge-dir-btn" onclick="selEdgeDir('right')">→ Phải</button>
+            <button class="edge-dir-btn" onclick="selEdgeDir('uturn')">↩ Quay đầu</button>
+          </div>
+          <div style="margin-top:10px;">
+            <label style="display:inline;cursor:pointer;"><input type="checkbox" id="edge-bidir" checked> Hai chiều</label>
+          </div>
+          <div id="edge-reverse-section" style="margin-top:8px;">
+            <label>Hướng quay về (tại node đích):</label>
+            <div class="edge-dir-btns" id="edge-rev-btns">
+              <button class="edge-dir-btn" onclick="selEdgeDirRev('straight')">↑ Thẳng</button>
+              <button class="edge-dir-btn" onclick="selEdgeDirRev('left')">← Trái</button>
+              <button class="edge-dir-btn" onclick="selEdgeDirRev('right')">→ Phải</button>
+              <button class="edge-dir-btn" onclick="selEdgeDirRev('uturn')">↩ Quay đầu</button>
+            </div>
+          </div>
+          <label>Trọng số:</label>
+          <input type="number" id="edge-weight" class="input" value="1" min="1" max="99" style="width:80px;">
+          <div class="edge-actions">
+            <button class="btn-primary" onclick="confirmEdge()">Tạo</button>
+            <button class="btn-primary" style="background:var(--border);" onclick="cancelEdge()">Hủy</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Path Info -->
+      <div class="nav-path-info" id="nav-path-info">
+        <div style="font-weight:600;color:var(--green);margin-right:8px;">🛤️</div>
+        <div class="pi-steps" id="pi-steps"></div>
+      </div>
+
+      <!-- Edit Mode Toggle -->
+      <div class="nav-edit-toggle" onclick="toggleEditPanel()">⚙️ Chỉnh sửa bản đồ</div>
+      <div class="nav-edit-panel" id="nav-edit-panel">
+        <div class="edit-toolbar">
+          <button class="btn-primary" onclick="addNodeFromScan()">📍 Thêm Node</button>
+          <button id="btn-edge-mode" class="btn-primary" onclick="toggleEdgeMode()">🔗 Nối Edge</button>
+          <button class="btn-primary" style="background:var(--red);" onclick="deleteSelectedNode()">🗑️ Xóa Node</button>
+          <button class="btn-primary" style="background:var(--yellow);color:#000;" onclick="renameSelectedNode()">✏️ Đổi tên</button>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+          <div style="font-size:0.8rem;color:var(--text-muted);">🏷️ Thẻ vừa quét:</div>
+          <div id="edit-last-tag" style="font-family:monospace;font-size:1.1rem;color:var(--accent);font-weight:bold;">—</div>
+        </div>
+        <div style="font-size:0.8rem;color:var(--text-muted);margin-top:6px;" id="edit-hint">Quét thẻ RFID → Thêm Node (sẽ hỏi tên) → Kéo thả sắp xếp → Nối Edge</div>
       </div>
     </div>
   </div>
@@ -600,6 +732,9 @@ function pollRoutes() {
 
       // Show assign section
       lastScannedTag = latest.tag;
+      // Update edit panel tag display
+      const editTagEl = document.getElementById('edit-last-tag');
+      if (editTagEl) editTagEl.textContent = latest.tag;
       const assignSec = document.getElementById('assign-section');
       assignSec.classList.add('show');
       document.getElementById('assign-tag').textContent = latest.tag;
@@ -725,12 +860,407 @@ function pollStatus() {
 }
 
 
+// ── NAVIGATION MAP ──────────────────────────────────
 
+let graphData = {nodes: {}};
+let mapSelectedNode = null;
+let edgeMode = false;
+let edgeFromNode = null;
+let edgeDirection = '';
+let dragNodeId = null;
+let dragStartX = 0, dragStartY = 0;
+let pathData = null;
+let lastFoundRoute = null;
+let currentNode = null;
+let missionOrigin = null;
+let editPanelOpen = false;
+
+const DIR_ARROWS = {straight:'↑', left:'←', right:'→', uturn:'↩', stop:'⏹'};
+const DIR_LABELS = {straight:'Thẳng', left:'Trái', right:'Phải', uturn:'Quay đầu', stop:'Dừng'};
+
+function pollGraph() {
+  fetch('/api/graph').then(r => r.json()).then(data => {
+    graphData = data;
+    if (data.current_node) {
+      currentNode = data.current_node;
+      const nodeInfo = data.nodes[currentNode];
+      const posLabel = nodeInfo ? (nodeInfo.name || currentNode.substring(0,8)) : currentNode.substring(0,8);
+      document.getElementById('current-pos').textContent = posLabel;
+      document.getElementById('pos-block').classList.remove('pos-unknown');
+    } else {
+      document.getElementById('current-pos').textContent = 'Chưa xác định';
+      document.getElementById('pos-block').classList.add('pos-unknown');
+    }
+    renderGraph();
+  }).catch(() => {});
+}
+
+function svgPoint(svg, clientX, clientY) {
+  const rect = svg.getBoundingClientRect();
+  const vb = svg.viewBox.baseVal;
+  return {
+    x: (clientX - rect.left) / rect.width * vb.width,
+    y: (clientY - rect.top) / rect.height * vb.height
+  };
+}
+
+function renderGraph() {
+  const svg = document.getElementById('graph-svg');
+  const nodes = graphData.nodes || {};
+  const nodeIds = Object.keys(nodes);
+  let html = '';
+
+  // Defs: glow filters, pulse animation
+  html += '<defs>';
+  html += '<filter id="glow"><feGaussianBlur stdDeviation="3" result="g"/><feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
+  html += '<filter id="glow-green"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#10b981"/></filter>';
+  html += '<filter id="glow-gold"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#f59e0b"/></filter>';
+  html += '</defs>';
+
+  // Grid pattern (subtle)
+  for (let x = 0; x <= 800; x += 50) {
+    html += '<line x1="'+x+'" y1="0" x2="'+x+'" y2="500" stroke="#1a2744" stroke-width="0.5"/>';
+  }
+  for (let y = 0; y <= 500; y += 50) {
+    html += '<line x1="0" y1="'+y+'" x2="800" y2="'+y+'" stroke="#1a2744" stroke-width="0.5"/>';
+  }
+
+  // Draw track lines (edges) - background layer
+  for (const [fromId, node] of Object.entries(nodes)) {
+    for (const [dir, edge] of Object.entries(node.neighbors || {})) {
+      const toNode = nodes[edge.node];
+      if (!toNode) continue;
+      // Background track
+      html += '<line x1="'+node.x+'" y1="'+node.y+'" x2="'+toNode.x+'" y2="'+toNode.y+'" class="track-bg"/>';
+    }
+  }
+
+  // Draw active path overlay (animated)
+  if (pathData && pathData.edges) {
+    for (const e of pathData.edges) {
+      const fn = nodes[e.from], tn = nodes[e.to];
+      if (fn && tn) {
+        html += '<line x1="'+fn.x+'" y1="'+fn.y+'" x2="'+tn.x+'" y2="'+tn.y+'" class="track-path"/>';
+      }
+    }
+  }
+
+  // Draw nodes
+  for (const [id, node] of Object.entries(nodes)) {
+    const isOnPath = pathData && pathData.path && pathData.path.includes(id);
+    const isCurrent = currentNode === id;
+    const isSel = mapSelectedNode === id;
+    const isEdgeFrom = edgeFromNode === id;
+
+    let r = 20, fill = '#334155', opacity = '0.9', filterAttr = '', strokeColor = '#64748b', strokeW = 2;
+
+    if (isOnPath) { fill = '#065f46'; strokeColor = '#10b981'; strokeW = 2.5; }
+    if (isCurrent) { fill = '#064e3b'; strokeColor = '#10b981'; strokeW = 3; filterAttr = 'filter="url(#glow-green)"'; }
+    if (isSel) { fill = '#78350f'; strokeColor = '#f59e0b'; strokeW = 3; filterAttr = 'filter="url(#glow-gold)"'; }
+    if (isEdgeFrom) { fill = '#4c1d95'; strokeColor = '#8b5cf6'; strokeW = 3; }
+
+    // Pulse ring for current position
+    if (isCurrent) {
+      html += '<circle cx="'+node.x+'" cy="'+node.y+'" r="30" fill="none" stroke="#10b981" stroke-width="2" opacity="0.4"><animate attributeName="r" from="22" to="36" dur="2s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.6" to="0" dur="2s" repeatCount="indefinite"/></circle>';
+    }
+
+    html += '<circle cx="'+node.x+'" cy="'+node.y+'" r="'+r+'" fill="'+fill+'" opacity="'+opacity+'" stroke="'+strokeColor+'" stroke-width="'+strokeW+'" class="node-circle" '+filterAttr+' data-node="'+id+'"/>';
+
+    // Node icon
+    const icon = isCurrent ? '🤖' : '';
+    if (icon) {
+      html += '<text x="'+node.x+'" y="'+(node.y+5)+'" text-anchor="middle" font-size="14" class="node-label">'+icon+'</text>';
+    }
+
+    // Node label
+    const label = node.name || id.substring(0,8);
+    html += '<text x="'+node.x+'" y="'+(node.y + r + 16)+'" text-anchor="middle" fill="white" font-size="11" font-weight="600" class="node-label">'+label+'</text>';
+  }
+
+  // Empty state
+  if (nodeIds.length === 0) {
+    html += '<text x="400" y="240" text-anchor="middle" fill="#475569" font-size="14">Chưa có node nào. Mở "Chỉnh sửa bản đồ" để thêm.</text>';
+  }
+
+  svg.innerHTML = html;
+}
+
+// ── SVG Click-to-Navigate + Drag ──
+
+(function() {
+  const svg = document.getElementById('graph-svg');
+  if (!svg) return;
+  let hasDragged = false;
+
+  function onDown(e) {
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const target = e.target;
+    if (target.tagName === 'circle' && target.dataset.node) {
+      const nodeId = target.dataset.node;
+      if (edgeMode) { onNodeClick(nodeId); return; }
+      dragNodeId = nodeId;
+      hasDragged = false;
+      const pt = svgPoint(svg, clientX, clientY);
+      const node = graphData.nodes[nodeId];
+      dragStartX = pt.x - node.x;
+      dragStartY = pt.y - node.y;
+    }
+  }
+
+  function onMove(e) {
+    if (!dragNodeId) return;
+    e.preventDefault();
+    hasDragged = true;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const pt = svgPoint(svg, clientX, clientY);
+    const node = graphData.nodes[dragNodeId];
+    if (node) {
+      node.x = Math.max(30, Math.min(770, pt.x - dragStartX));
+      node.y = Math.max(30, Math.min(470, pt.y - dragStartY));
+      renderGraph();
+    }
+  }
+
+  function onUp(e) {
+    if (dragNodeId) {
+      const node = graphData.nodes[dragNodeId];
+      if (node && hasDragged) {
+        fetch('/api/graph/node/position', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({tag: dragNodeId, x: Math.round(node.x), y: Math.round(node.y)})
+        }).catch(() => {});
+      } else if (!hasDragged) {
+        // CLICK on a node = navigate or select
+        if (editPanelOpen) {
+          // Edit mode: select node
+          mapSelectedNode = (mapSelectedNode === dragNodeId) ? null : dragNodeId;
+          renderGraph();
+        } else {
+          // Navigation mode: click = go there!
+          navigateToNode(dragNodeId);
+        }
+      }
+      dragNodeId = null;
+    }
+  }
+
+  svg.addEventListener('mousedown', onDown);
+  svg.addEventListener('mousemove', onMove);
+  svg.addEventListener('mouseup', onUp);
+  svg.addEventListener('mouseleave', onUp);
+  svg.addEventListener('touchstart', onDown, {passive: false});
+  svg.addEventListener('touchmove', onMove, {passive: false});
+  svg.addEventListener('touchend', onUp);
+})();
+
+// ── Click-to-Navigate ──
+
+function navigateToNode(destId) {
+  if (!currentNode) {
+    showMission('⚠️ Robot chưa quét thẻ RFID! Đặt xe lên sa bàn trước.', true);
+    return;
+  }
+  if (currentNode === destId) {
+    showMission('📍 Robot đang ở vị trí này rồi!', false);
+    return;
+  }
+
+  const destName = graphData.nodes[destId]?.name || destId.substring(0,8);
+  showMission('🔄 Đang tìm đường tới ' + destName + '...', false);
+
+  fetch('/api/graph/navigate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({start: currentNode, end: destId, auto_start: true})
+  }).then(r => r.json()).then(data => {
+    if (data.error) {
+      showMission('❌ ' + data.error, true);
+      pathData = null;
+    } else {
+      missionOrigin = currentNode;
+      pathData = data;
+      lastFoundRoute = data.route;
+      renderGraph();
+      showPathInfo(data);
+      showMission('🚀 Đang tới ' + destName, false);
+    }
+  }).catch(() => showMission('❌ Mất kết nối!', true));
+}
+
+function returnToStart() {
+  if (!missionOrigin) { showMission('⚠️ Chưa có chuyến đi nào!', true); return; }
+  if (!currentNode) { showMission('⚠️ Chưa xác định vị trí!', true); return; }
+  if (currentNode === missionOrigin) { showMission('📍 Đã ở vị trí xuất phát!', false); return; }
+
+  const originName = graphData.nodes[missionOrigin]?.name || missionOrigin.substring(0,8);
+  showMission('🔄 Đang tìm đường về ' + originName + '...', false);
+
+  fetch('/api/graph/navigate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({start: currentNode, end: missionOrigin, auto_start: true})
+  }).then(r => r.json()).then(data => {
+    if (data.error) {
+      showMission('❌ ' + data.error, true);
+      pathData = null;
+    } else {
+      pathData = data;
+      lastFoundRoute = data.route;
+      renderGraph();
+      showPathInfo(data);
+      showMission('🔄 Đang quay về ' + originName, false);
+      missionOrigin = null;
+    }
+  }).catch(() => showMission('❌ Mất kết nối!', true));
+}
+
+function showMission(msg, isError) {
+  const el = document.getElementById('mission-status');
+  el.style.color = isError ? 'var(--red)' : 'var(--green)';
+  el.textContent = msg;
+}
+
+function showPathInfo(data) {
+  const nodes = graphData.nodes || {};
+  const info = document.getElementById('nav-path-info');
+  info.classList.add('show');
+  const steps = data.path.map((id, i) => {
+    const name = nodes[id]?.name || id.substring(0,8);
+    let arrow = '';
+    if (i < data.path.length - 1) {
+      const act = data.route[id] || '';
+      arrow = '<span class="pi-arrow"> ' + (DIR_ARROWS[act]||'→') + ' </span>';
+    }
+    return '<span class="pi-node">' + name + '</span>' + arrow;
+  }).join('');
+  document.getElementById('pi-steps').innerHTML = steps;
+}
+
+// ── Edit Mode ──
+
+function toggleEditPanel() {
+  editPanelOpen = !editPanelOpen;
+  document.getElementById('nav-edit-panel').classList.toggle('show', editPanelOpen);
+  if (!editPanelOpen) { edgeMode = false; edgeFromNode = null; mapSelectedNode = null; }
+  renderGraph();
+}
+
+function addNodeFromScan() {
+  if (!lastScannedTag) { alert('Chưa quét thẻ RFID nào!'); return; }
+  if (graphData.nodes && graphData.nodes[lastScannedTag]) { alert('Node đã tồn tại!'); return; }
+  const name = prompt('Đặt tên cho node (VD: Trạm 1, Kho A):', '');
+  if (name === null) return;
+  const x = 150 + Math.random() * 500;
+  const y = 100 + Math.random() * 300;
+  fetch('/api/graph/node', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tag: lastScannedTag, name: name.trim(), x: Math.round(x), y: Math.round(y)})
+  }).then(() => pollGraph()).catch(() => {});
+}
+
+function deleteSelectedNode() {
+  if (!mapSelectedNode) { alert('Bấm chọn 1 node trước!'); return; }
+  if (!confirm('Xóa node ' + (graphData.nodes[mapSelectedNode]?.name || mapSelectedNode) + '?')) return;
+  fetch('/api/graph/node/delete', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tag: mapSelectedNode})
+  }).then(() => { mapSelectedNode = null; pathData = null; pollGraph(); }).catch(() => {});
+}
+
+function renameSelectedNode() {
+  if (!mapSelectedNode) { alert('Bấm chọn 1 node trước!'); return; }
+  const cur = graphData.nodes[mapSelectedNode]?.name || '';
+  const name = prompt('Tên mới cho node:', cur);
+  if (name === null) return;
+  fetch('/api/graph/node', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tag: mapSelectedNode, name: name, x: graphData.nodes[mapSelectedNode].x, y: graphData.nodes[mapSelectedNode].y})
+  }).then(() => pollGraph()).catch(() => {});
+}
+
+function toggleEdgeMode() {
+  edgeMode = !edgeMode;
+  edgeFromNode = null;
+  document.getElementById('btn-edge-mode').classList.toggle('active-tool', edgeMode);
+  const hint = document.getElementById('edit-hint');
+  hint.textContent = edgeMode ? '🔗 Bấm node nguồn → bấm node đích' : 'Quét thẻ RFID → Thêm Node → Kéo thả sắp xếp → Nối Edge';
+  renderGraph();
+}
+
+function onNodeClick(nodeId) {
+  if (!edgeMode) return;
+  if (!edgeFromNode) {
+    edgeFromNode = nodeId;
+    renderGraph();
+  } else if (edgeFromNode === nodeId) {
+    edgeFromNode = null;
+    renderGraph();
+  } else {
+    const fromName = graphData.nodes[edgeFromNode]?.name || edgeFromNode.substring(0,8);
+    const toName = graphData.nodes[nodeId]?.name || nodeId.substring(0,8);
+    document.getElementById('edge-info').textContent = fromName + ' → ' + toName;
+    document.getElementById('edge-dialog').classList.add('show');
+    document.getElementById('edge-dialog').dataset.to = nodeId;
+    edgeDirection = '';
+    document.querySelectorAll('.edge-dir-btn').forEach(b => b.classList.remove('sel'));
+  }
+}
+
+function selEdgeDir(dir) {
+  edgeDirection = dir;
+  document.querySelectorAll('#edge-dialog > .edge-dir-btns .edge-dir-btn').forEach(b => b.classList.remove('sel'));
+  event.target.classList.add('sel');
+}
+
+let edgeDirectionRev = '';
+function selEdgeDirRev(dir) {
+  edgeDirectionRev = dir;
+  document.querySelectorAll('#edge-rev-btns .edge-dir-btn').forEach(b => b.classList.remove('sel'));
+  event.target.classList.add('sel');
+}
+
+document.getElementById('edge-bidir')?.addEventListener('change', function() {
+  document.getElementById('edge-reverse-section').style.display = this.checked ? 'block' : 'none';
+});
+
+function confirmEdge() {
+  const toNode = document.getElementById('edge-dialog').dataset.to;
+  const weight = parseInt(document.getElementById('edge-weight').value) || 1;
+  if (!edgeDirection) { alert('Chọn hướng đi!'); return; }
+  const bidir = document.getElementById('edge-bidir').checked;
+  if (bidir && !edgeDirectionRev) { alert('Chọn hướng quay về!'); return; }
+  const apiPath = bidir ? '/api/graph/edge/bidirectional' : '/api/graph/edge';
+  const payload = bidir
+    ? {from: edgeFromNode, direction: edgeDirection, to: toNode, direction_reverse: edgeDirectionRev, weight: weight}
+    : {from: edgeFromNode, direction: edgeDirection, to: toNode, weight: weight};
+  fetch(apiPath, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  }).then(() => { cancelEdge(); pollGraph(); }).catch(() => {});
+}
+
+function cancelEdge() {
+  document.getElementById('edge-dialog').classList.remove('show');
+  edgeFromNode = null;
+  edgeDirection = '';
+  edgeDirectionRev = '';
+  renderGraph();
+}
 
 setInterval(pollStatus, 150);
 setInterval(pollRoutes, 1000);
+setInterval(pollGraph, 2000);
 pollStatus();
 pollRoutes();
+pollGraph();
 </script>
 </body>
 </html>"""
@@ -766,6 +1296,16 @@ class _Handler(BaseHTTPRequestHandler):
                 'recent': self.node._recent_tags[-10:],
             }
             self._send(200, 'application/json', json.dumps(data).encode())
+        elif self.path == '/api/graph':
+            graph_data = self.node._graph.get_graph()
+            # Add current robot position (last RFID tag that's a graph node)
+            last_tag = self.node.last_rfid.strip().upper()
+            if last_tag and last_tag in graph_data.get('nodes', {}):
+                graph_data['current_node'] = last_tag
+            else:
+                graph_data['current_node'] = None
+            self._send(200, 'application/json',
+                       json.dumps(graph_data).encode())
         else:
             self.send_error(404)
 
@@ -837,6 +1377,153 @@ class _Handler(BaseHTTPRequestHandler):
                     self._send_json({'ok': False, 'error': 'No tag'}, 400)
             except Exception as e:
                 self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/node':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                if tag:
+                    # Use tag name from tag_names if available and no name provided
+                    name = data.get('name', '').strip()
+                    if not name and tag in self.node._tag_names:
+                        name = self.node._tag_names[tag]
+                    self.node._graph.add_node(
+                        tag, name=name,
+                        x=int(data.get('x', 200)), y=int(data.get('y', 200))
+                    )
+                    self._send_json({'ok': True})
+                else:
+                    self._send_json({'ok': False, 'error': 'No tag'}, 400)
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/node/delete':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                ok = self.node._graph.remove_node(tag)
+                self._send_json({'ok': ok})
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/node/position':
+            try:
+                data = json.loads(body)
+                tag = data.get('tag', '').strip().upper()
+                ok = self.node._graph.update_position(
+                    tag, int(data.get('x', 0)), int(data.get('y', 0))
+                )
+                self._send_json({'ok': ok})
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/edge':
+            try:
+                data = json.loads(body)
+                from_tag = data.get('from', '').strip().upper()
+                to_tag = data.get('to', '').strip().upper()
+                direction = data.get('direction', '')
+                weight = int(data.get('weight', 1))
+                if direction in ('straight', 'left', 'right', 'uturn'):
+                    ok = self.node._graph.add_edge(from_tag, direction, to_tag, weight)
+                    self._send_json({'ok': ok})
+                else:
+                    self._send_json({'ok': False, 'error': 'Invalid direction'}, 400)
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/edge/delete':
+            try:
+                data = json.loads(body)
+                from_tag = data.get('from', '').strip().upper()
+                direction = data.get('direction', '')
+                ok = self.node._graph.remove_edge(from_tag, direction)
+                self._send_json({'ok': ok})
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/find-path':
+            try:
+                data = json.loads(body)
+                start = data.get('start', '').strip().upper()
+                end = data.get('end', '').strip().upper()
+                result = self.node._graph.find_path_and_route(start, end)
+                self._send_json(result)
+            except Exception as e:
+                self._send_json({'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/apply-route':
+            try:
+                data = json.loads(body)
+                route = data.get('route', {})
+                if route:
+                    # Replace current route table with Dijkstra-generated one
+                    self.node._route_table = route
+                    self.node._save_routes()
+                    self.node._publish_route_table()
+                    self.node.get_logger().info(
+                        f'Route table updated from Dijkstra: {len(route)} entries'
+                    )
+                    self._send_json({'ok': True, 'routes': route})
+                else:
+                    self._send_json({'ok': False, 'error': 'Empty route'}, 400)
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/edge/bidirectional':
+            try:
+                data = json.loads(body)
+                from_tag = data.get('from', '').strip().upper()
+                to_tag = data.get('to', '').strip().upper()
+                dir_fwd = data.get('direction', '')
+                dir_rev = data.get('direction_reverse', '')
+                weight = int(data.get('weight', 1))
+                if dir_fwd and dir_rev:
+                    ok = self.node._graph.add_edge_bidirectional(
+                        from_tag, dir_fwd, to_tag, dir_rev, weight
+                    )
+                    self._send_json({'ok': ok})
+                else:
+                    self._send_json({'ok': False, 'error': 'Missing directions'}, 400)
+            except Exception as e:
+                self._send_json({'ok': False, 'error': str(e)}, 400)
+
+        elif self.path == '/api/graph/navigate':
+            try:
+                data = json.loads(body)
+                start = data.get('start', '').strip().upper()
+                end = data.get('end', '').strip().upper()
+                auto_start = data.get('auto_start', False)
+
+                # Find path with Dijkstra
+                result = self.node._graph.find_path_and_route(start, end)
+                if result.get('error'):
+                    self._send_json(result)
+                    return
+
+                route = result.get('route', {})
+                if route:
+                    # Apply route table
+                    self.node._route_table = route
+                    self.node._save_routes()
+                    self.node._publish_route_table()
+                    self.node.get_logger().info(
+                        f'Navigate: {start} → {end}, '
+                        f'{len(route)} route entries, auto={auto_start}'
+                    )
+
+                    # Auto-start: switch to auto mode
+                    if auto_start:
+                        msg = String()
+                        msg.data = 'start'
+                        self.node._pub_robot_cmd.publish(msg)
+                        self.node.mode = 'auto'
+                        self.node.get_logger().info('Auto mode activated for navigation')
+
+                self._send_json(result)
+            except Exception as e:
+                self._send_json({'error': str(e)}, 400)
+
         else:
             self.send_error(404)
 
@@ -885,9 +1572,20 @@ class WebBridgeNode(Node):
         # ── Route Table Management ─────────────────────────────
         self.declare_parameter('route_file', '/home/nckh/agv_routes.json')
         self._route_file = self.get_parameter('route_file').value
-        self._route_table, self._tag_names = self._load_routes()
+        # Routes come from Dijkstra only — start empty
+        self._route_table = {}
+        self._tag_names = {}
         self._recent_tags = []  # Last 10 scanned tags
         self._pub_route = self.create_publisher(String, '/route_table', 10)
+
+        # ── Graph Manager (Dijkstra Pathfinding) ───────────────
+        self.declare_parameter('graph_file', '/home/nckh/agv_graph.json')
+        self._graph = GraphManager(
+            self.get_parameter('graph_file').value
+        )
+        self.get_logger().info(
+            f'Graph loaded: {len(self._graph._nodes)} nodes'
+        )
 
         # ── Subscribers ───────────────────────────────────────
         self.create_subscription(String, '/robot_state', self._on_state, 10)

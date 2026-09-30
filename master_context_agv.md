@@ -25,7 +25,7 @@ Cụm điều khiển chính được xếp chồng lên nhau thành 3 lớp g�
 
 ### 2.3. Kiến trúc Nguồn Điện Cách Ly (Dual Power)
 - **Nguồn Logic (5V):** Do UPS HAT (2 cell 18650) lo liệu.
-- **Nguồn Động Lực (7.4V):** Khay 2 pin 18650 nối tiếp -> Mạch BMS 2S -> Công tắc -> Cấp thẳng vào chân **VIN** của Waveshare Motor HAT.
+- **Nguồn Động Lực (14.8V):** Khay 4 pin 18650 nối tiếp (trước đây là 2 pin) -> Mạch BMS 4S -> Công tắc -> Cấp thẳng vào chân **VIN** của Waveshare Motor HAT. Việc nâng cấp lên 4 pin giúp cung cấp dòng xả đủ lớn cho 4 động cơ mà không làm sụt áp nguồn logic.
 
 ## 3. GIAO THỨC KẾT NỐI & NETWORK
 
@@ -41,19 +41,25 @@ Cụm điều khiển chính được xếp chồng lên nhau thành 3 lớp g�
 
 ## 4. KIẾN TRÚC PHẦN MỀM (ROS 2 NODES)
 
-Hệ thống đóng gói trong package `agv_robot` gồm 4 Node độc lập (Python).
+Hệ thống đóng gói trong package `agv_robot` gồm 4 Node độc lập (Python) + 1 module thư viện.
 
 | Node Name | Chức năng | Topics Publish | Topics Subscribe |
 | :--- | :--- | :--- | :--- |
 | `rfid_node` | Polling nền đọc thẻ RC522 qua SPI, debounce 1 thẻ/lần. | `/rfid_tag` (String) | - |
 | `motor_control` | Gửi lệnh I2C xuống PCA9685 trên HAT để quay motor. | - | `/cmd_pwm` (String JSON) |
 | `logic_core` | Core bám line (PID), nhận RFID thực thi rẽ/dừng, xử lý timeout line-lost. | `/cmd_pwm`, `/robot_state` | `/rfid_tag`, `/route_table`, `/robot_cmd` |
-| `web_bridge` | Nhúng `ThreadingHTTPServer` phục vụ Dashboard HTML/JS, quản lý API, đọc/ghi route. | `/route_table`, `/robot_cmd` | `/robot_state` |
+| `web_bridge` | Nhúng `ThreadingHTTPServer` phục vụ Dashboard HTML/JS, quản lý API, đọc/ghi route + graph. | `/route_table`, `/robot_cmd` | `/robot_state` |
+
+| Module (Thư viện) | Chức năng |
+| :--- | :--- |
+| `graph_manager.py` | Quản lý đồ thị điều hướng (CRUD node/edge), thuật toán **Dijkstra** tìm đường ngắn nhất, tự động sinh route table từ path. |
 
 *Ghi chú Cốt lõi cho AI:*
-- **Logic RFID Mới nhất:** Tag RFID không cần chờ sensor báo ngã tư. Khi quét được tag CÓ TRONG route table → **Thực thi hành động ngay lập tức** (rẽ/quay đầu/dừng) + Set cooldown 3 giây (bỏ qua tag).
-- Tốc độ chạy Auto (bám line) được hãm ở mức 70% so với tốc độ base để chống trượt, tốc độ Pivot search mất line là 85%.
-- File lưu trữ trạng thái web: `agv_routes.json` (chứa dictionary `routes` và `names`).
+- **Logic RFID Mới nhất:** Tag RFID không cần chờ sensor báo ngã tư. Khi quét được tag CÓ TRONG route table → **Thực thi hành động ngay lập tức** (rẽ/quay đầu/dừng) + Set cooldown 3 giây cho rẽ, 1 giây cho dừng (để xe đi qua hẳn thẻ rồi mới nhận lệnh mới).
+- **BRAKING Phase (Triệt quán tính):** Khi rẽ, xe sẽ vào state `BRAKING` (dừng hẳn motor trong 300ms) để triệt tiêu quán tính chạy thẳng trước khi chuyển sang `TURNING` (xoay trái/phải/quay đầu). Điều này giúp tránh bị over-shoot.
+- **Tốc độ Auto:** `_auto_speed_factor = 0.5` → Auto chạy ở **50% tốc độ Manual** cho êm hơn. `base_speed` = 40, `turn_speed` = 45, `turn_duration` = 0.8s.
+- **Dijkstra Pathfinding:** Web Dashboard có trang **Bản đồ** cho phép xây đồ thị, nối edge, chạy Dijkstra tìm đường ngắn nhất, và tự động áp dụng route table.
+- File lưu trữ: `agv_routes.json` (route + names), `agv_graph.json` (đồ thị nodes + edges).
 - Debug Node: Nếu crash syntax, kiểm tra log `journalctl -u agv_robot.service`.
 
 ## 5. QUY TRÌNH DEPLOY TỪ CODE LÊN PI (SCRIPTS)

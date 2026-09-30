@@ -129,6 +129,7 @@ class LogicCoreNode(Node):
     IDLE            = 'IDLE'
     FOLLOWING_LINE  = 'FOLLOWING_LINE'
     AT_INTERSECTION = 'AT_INTERSECTION'
+    PRE_TURN        = 'PRE_TURN'
     BRAKING         = 'BRAKING'
     TURNING         = 'TURNING'
     STOPPED         = 'STOPPED'
@@ -147,8 +148,9 @@ class LogicCoreNode(Node):
         self.declare_parameter('invert_sensors', True)
         self.declare_parameter('sensor_weights', [-2.0, -1.0, 0.0, 1.0, 2.0])
         self.declare_parameter('loop_rate', 50.0)
-        self.declare_parameter('turn_speed', 45)
-        self.declare_parameter('turn_duration', 0.8)
+        self.declare_parameter('turn_speed', 44)
+        self.declare_parameter('turn_duration', 0.75)
+        self.declare_parameter('pre_turn_duration', 0.6)
 
         # Read params
         kp           = self.get_parameter('kp').value
@@ -162,12 +164,13 @@ class LogicCoreNode(Node):
         loop_rate    = self.get_parameter('loop_rate').value
         self._turn_speed   = self.get_parameter('turn_speed').value
         self._turn_duration = self.get_parameter('turn_duration').value
+        self._pre_turn_duration = self.get_parameter('pre_turn_duration').value
 
         # RFID Route Table
         self.declare_parameter('rfid_tags', ['DUMMY'])
         self.declare_parameter('rfid_actions', ['straight'])
         self.declare_parameter('intersection_timeout', 0.8)
-        self.declare_parameter('grace_period', 0.25)
+        self.declare_parameter('grace_period', 0.5)
 
         tags = self.get_parameter('rfid_tags').value
         actions = self.get_parameter('rfid_actions').value
@@ -193,6 +196,7 @@ class LogicCoreNode(Node):
         self._last_rfid_time = 0.0
         self._rfid_pending = False
         self._rfid_cooldown = 0.0   # Ignore RFID for N seconds after action
+        self._pre_turn_start = 0.0  # Timestamp when pre-turn forward advance started
         self._brake_start = 0.0     # Timestamp when braking started
         self._turn_start = 0.0
         self._turn_dir = 0       # -1=left, +1=right
@@ -200,7 +204,8 @@ class LogicCoreNode(Node):
         self._intersection_time = 0.0
         self._intersection_cooldown = 0.0  # Prevent re-trigger after leaving intersection
         self._last_position = 0.0  # Track last known line position for recovery
-        self._auto_speed_factor = 1.0  # Use full base_speed configured in yaml
+        self._auto_speed_factor = 0.55  # 55% of manual speed (+10% faster on straight line)
+        self._turn_multiplier = 1.0  # 1.0 for 90° turns, 2.0 for 180° uturn
 
         # ── Publishers ─────────────────────────────────────────
         self._pub_cmd   = self.create_publisher(String, '/cmd_pwm', 10)
@@ -270,8 +275,9 @@ class LogicCoreNode(Node):
         return self._smoothed_pos
 
     def _is_intersection(self, sensors: list) -> bool:
-        """Detect intersection: 4+ sensors active = crossing."""
-        return sum(sensors) >= 4
+        """Detect T-junction/crossroad: both outer sensors + at least 4 sensors active.
+        Prevents 1-sided 90° L-corners ([0,1,1,1,1] or [1,1,1,1,0]) from false triggering."""
+        return len(sensors) >= 5 and sensors[0] == 1 and sensors[4] == 1 and sum(sensors) >= 4
 
     # ── Control Loop ──────────────────────────────────────────
 
@@ -286,9 +292,20 @@ class LogicCoreNode(Node):
             return
 
         sensors = self._sensor.read()
+        auto_base = int(self._base_speed * self._auto_speed_factor)
 
         # ── IDLE / STOPPED: publish state only, no motor cmd ──
         if self._state in (self.IDLE, self.STOPPED):
+            self._publish_state(sensors, 0.0, 0.0)
+            return
+
+        # ── PRE_TURN: chạy thẳng thêm 1 đoạn sau khi quét RFID (nếu cấu hình > 0) ──
+        if self._state == self.PRE_TURN:
+            elapsed = now - self._pre_turn_start
+            if elapsed < self._pre_turn_duration:
+                self._cmd(auto_base, auto_base)
+            else:
+                self.turn(self._turn_dir)
             self._publish_state(sensors, 0.0, 0.0)
             return
 
@@ -296,18 +313,34 @@ class LogicCoreNode(Node):
         if self._state == self.BRAKING:
             elapsed = now - self._brake_start
             self._cmd(0, 0)  # Hold motors stopped
-            if elapsed >= 0.3:  # 300ms brake
+            if elapsed >= 0.25:  # 250ms brake
                 # Braking done → start actual turn
                 self._state = self.TURNING
                 self._turn_start = time.monotonic()
+                self._lost_line_time = 0.0
+                # Đặt sẵn hướng recovery trùng với hướng rẽ
+                self._last_position = -1.5 if self._turn_dir < 0 else 1.5
                 self.get_logger().info(f'Brake done → TURNING {"left" if self._turn_dir < 0 else "right"}')
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── TURNING: blind turn for fixed duration ────────────
+        # ── TURNING: quay tại giao lộ kết hợp bắt mắt giữa ────
         if self._state == self.TURNING:
             elapsed = now - self._turn_start
-            if elapsed < self._turn_duration:
+            target_duration = self._turn_duration * self._turn_multiplier
+            # - Rẽ 90° (multiplier=1): sau 55% thời gian (~0.38s), hễ 3 mắt giữa chạm line là bắt ngay
+            # - Quay đầu 180° (multiplier=2): sau 170% thời gian (~1.19s) để bỏ qua nhánh ngang 90°
+            min_turn = self._turn_duration * (0.55 if self._turn_multiplier <= 1.0 else 1.70)
+            max_turn = target_duration * 1.05
+
+            center_hit = (len(sensors) >= 4 and (sensors[1] or sensors[2] or sensors[3]))
+
+            should_finish = (
+                (elapsed >= min_turn and center_hit) or
+                (elapsed >= max_turn)
+            )
+
+            if not should_finish:
                 spd = self._turn_speed
                 if self._turn_dir < 0:   # Turn left
                     self._cmd(-spd, spd)
@@ -317,11 +350,15 @@ class LogicCoreNode(Node):
                 # Done turning → resume following
                 self._state = self.FOLLOWING_LINE
                 self._pid.reset()
-                self.get_logger().info('Turn complete → FOLLOWING_LINE')
+                self._smoothed_pos = None
+                self._lost_line_time = 0.0
+                self._intersection_cooldown = now
+                self._last_position = -1.0 if self._turn_dir < 0 else 1.0
+                self.get_logger().info(f'Turn complete ({elapsed:.2f}s, sensors={sensors}) → FOLLOWING_LINE')
             self._publish_state(sensors, 0.0, 0.0)
             return
 
-        # ── AT_INTERSECTION: PID chậm + chờ RFID ─────────────
+        # ── AT_INTERSECTION: đi thẳng qua ngã T chờ RFID phía sau quét thẻ ─
         if self._state == self.AT_INTERSECTION:
             elapsed = now - self._intersection_time
 
@@ -332,35 +369,25 @@ class LogicCoreNode(Node):
                 self._execute_route(self._last_rfid_tag)
                 return
 
-            # Timeout: tự đi thẳng nếu không quét được thẻ RFID
+            # Timeout: hết 1.2s không có thẻ RFID thì về lại FOLLOWING_LINE
             if elapsed > self._intersection_timeout:
-                self.get_logger().info('Intersection timeout → go straight')
+                self.get_logger().info('Intersection timeout → FOLLOWING_LINE')
                 self._state = self.FOLLOWING_LINE
                 self._pid.reset()
                 self._intersection_cooldown = now
                 self._publish_state(sensors, 0.0, 0.0)
                 return
 
-            # Tiếp tục bám line bằng PID nhưng tốc độ chậm (~30%)
-            position = self._calc_position(sensors)
-            if position is not None:
-                slow_speed = int(self._base_speed * 0.3)
-                error = position
-                pid_output = self._pid.compute(error, dt)
-                left = int(slow_speed + pid_output)
-                right = int(slow_speed - pid_output)
-                self._cmd(left, right)
-                self._last_position = position
-            else:
-                # Mất line ở ngã tư → creep forward chậm
-                self._cmd(int(self._base_speed * 0.2), int(self._base_speed * 0.2))
-
-            self._publish_state(sensors, position if position is not None else 0.0, 0.0)
+            # Vì RFID đặt sau mắt dò line: khi mắt dò line vừa chạm ngã ba chữ T (5 mắt đen)
+            # rồi lố qua khoảng trắng phía trước, xe PHẢI đi thẳng đều để đầu đọc RFID phía sau
+            # tiến lên đúng vị trí thẻ RFID!
+            self._cmd(auto_base, auto_base)
+            self._publish_state(sensors, 0.0, 0.0, auto_base, auto_base)
             return
 
         # ── FOLLOWING_LINE: PID control ───────────────────────
         if self._state == self.FOLLOWING_LINE:
-            # Check for intersection (with cooldown to prevent re-trigger)
+            # Check for T-junction intersection (with cooldown to prevent re-trigger)
             if self._is_intersection(sensors) and (now - self._intersection_cooldown > 1.0):
                 self.get_logger().info('Intersection detected → AT_INTERSECTION')
                 self._state = self.AT_INTERSECTION
@@ -379,27 +406,32 @@ class LogicCoreNode(Node):
             position = self._calc_position(sensors)
 
             if position is None:
-                # Line lost — Grace Period trước khi pivot search
+                # Line lost — Grace Period trước khi quét lắc tìm line
                 if self._lost_line_time == 0.0:
                     self._lost_line_time = now
 
                 grace_elapsed = now - self._lost_line_time
 
                 if grace_elapsed < self._grace_period:
-                    # GRACE PERIOD: giữ PID output cũ, dùng last_position
+                    # GRACE PERIOD: giữ lực lái PID để ôm cua
                     error = self._last_position
                     pid_output = self._pid.compute(error, dt)
-                    left = int(self._base_speed + pid_output)
-                    right = int(self._base_speed - pid_output)
+                    left = max(-60, min(60, int(auto_base + pid_output)))
+                    right = max(-60, min(60, int(auto_base - pid_output)))
                     self._cmd(left, right)
-                    self._publish_state(sensors, self._last_position, pid_output)
+                    self._publish_state(sensors, self._last_position, pid_output, left, right)
                     return
                 else:
-                    # Hết grace period → pivot search
-                    if grace_elapsed < self._grace_period + 0.05:
-                        self.get_logger().warn('Line lost! Grace expired → Pivot searching...')
-                    search_speed = int(self._base_speed * 0.85)
-                    if self._last_position >= 0:
+                    # Hết grace period → Quét lắc qua lại (Pendulum Sweep) thay vì xoay vòng tròn 360°!
+                    search_elapsed = grace_elapsed - self._grace_period
+                    if search_elapsed < 0.05:
+                        self.get_logger().warn(f'Line lost (last_pos={self._last_position:.2f}) → Pendulum searching...')
+                    search_speed = 52
+                    primary_dir = 1 if self._last_position >= 0 else -1
+                    # 0.0 -> 0.65s: xoay hướng chính; 0.65 -> 1.85s: quét ngược lại; sau đó lặp lại
+                    cycle = search_elapsed % 2.4
+                    sweep_dir = primary_dir if (cycle < 0.65 or cycle >= 1.85) else -primary_dir
+                    if sweep_dir > 0:
                         self._cmd(search_speed, -search_speed)
                     else:
                         self._cmd(-search_speed, search_speed)
@@ -410,12 +442,12 @@ class LogicCoreNode(Node):
                 self._last_position = position  # Remember direction
 
             # ── Dynamic Speed: smooth linear slowdown on curves ──
-            # Smooth curve: speed = base * factor * max(0.2, 1.0 - 0.4 * |pos|)
+            # Smooth curve: speed = base * factor * max(0.3, 1.0 - 0.35 * |pos|)
             abs_pos = abs(position)
-            speed_factor = max(0.2, 1.0 - 0.4 * abs_pos)
-            effective_speed = int(self._base_speed * self._auto_speed_factor * speed_factor)
+            speed_factor = max(0.3, 1.0 - 0.35 * abs_pos)
+            effective_speed = int(auto_base * speed_factor)
 
-            # PID
+            # PID (100% lực lái để thắng ma sát trượt ngang của 4 bánh 4WD)
             error = position   # Positive position (line right) → steer right
             pid_output = self._pid.compute(error, dt)
 
@@ -468,18 +500,22 @@ class LogicCoreNode(Node):
 
         if action == 'left':
             self._intersection_cooldown = time.monotonic()
-            self.turn(-1)
+            self._turn_multiplier = 1.0
+            self.pre_turn(-1)
         elif action == 'right':
             self._intersection_cooldown = time.monotonic()
-            self.turn(1)
+            self._turn_multiplier = 1.0
+            self.pre_turn(1)
         elif action == 'uturn':
             self._intersection_cooldown = time.monotonic()
-            self.turn(-1)  # U-turn sử dụng turn trái
+            self._turn_multiplier = 2.0  # 180° = 2x turn_duration
+            self.turn(-1)  # U-turn quay tại chỗ 180°
         elif action == 'stop':
             self.stop()
         else:  # 'straight' hoặc tag không có trong bảng
             self._state = self.FOLLOWING_LINE
             self._pid.reset()
+            self._lost_line_time = 0.0
             self._intersection_cooldown = time.monotonic()
 
     def _on_route_table(self, msg: String):
@@ -506,6 +542,19 @@ class LogicCoreNode(Node):
         self._state = self.STOPPED
         self._cmd(0, 0)
         self.get_logger().info('■ Stopped')
+
+    def pre_turn(self, direction: int):
+        """Advance forward for pre_turn_duration after scanning RFID before turning."""
+        self._turn_dir = direction
+        if self._pre_turn_duration > 0.0:
+            self._state = self.PRE_TURN
+            self._pre_turn_start = time.monotonic()
+            self._lost_line_time = 0.0
+            self.get_logger().info(
+                f'⏩ Advancing {self._pre_turn_duration:.2f}s before {"left" if direction < 0 else "right"} turn'
+            )
+        else:
+            self.turn(direction)
 
     def turn(self, direction: int):
         """Initiate a turn. direction: -1=left, +1=right.
