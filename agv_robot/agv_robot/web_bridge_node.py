@@ -102,6 +102,32 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
 .btn:active { background: var(--border); transform: scale(0.95); }
 .btn-stop { background: rgba(239, 68, 68, 0.2); border-color: var(--red); color: var(--red); font-size: 0.9rem; font-weight: bold; }
 .btn-stop:active { background: var(--red); color: white; }
+.btn-center {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  margin: auto;
+  cursor: pointer;
+  transition: all 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-center::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.4;
+  transition: 0.15s;
+}
+.btn-center:hover { border-color: var(--accent); }
+.btn-center:hover::after { background: var(--accent); opacity: 0.8; }
+.btn-center:active { transform: scale(0.92); border-color: var(--accent); background: rgba(59, 130, 246, 0.2); }
+.btn-center:active::after { background: var(--accent); opacity: 1; }
 .controls-right { flex: 1; display: flex; flex-direction: column; gap: 20px; }
 
 /* Toggle */
@@ -227,6 +253,8 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
   .dpad { grid-template-columns: repeat(3, 70px); grid-template-rows: repeat(3, 70px); gap: 8px; }
   .btn { font-size: 1.5rem; border-radius: 12px; }
   .btn-stop { font-size: 1rem; }
+  .btn-center { width: 50px; height: 50px; }
+  .btn-center::after { width: 14px; height: 14px; }
   .controls-right { width: 100%; }
 
   /* Sensors */
@@ -388,11 +416,11 @@ body { background: var(--bg); color: var(--text); display: flex; height: 100vh; 
     
     <div class="ctrl-layout">
       <div class="dpad">
-        <div></div><button id="btn-up" class="btn" onmousedown="sendCmd('forward')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('forward')" ontouchend="sendCmd('stop')">▲</button><div></div>
-        <button id="btn-left" class="btn" onmousedown="sendCmd('left')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('left')" ontouchend="sendCmd('stop')">◄</button>
-        <button id="btn-stop" class="btn btn-stop" onmousedown="sendCmd('stop')" ontouchstart="sendCmd('stop')">STOP</button>
-        <button id="btn-right" class="btn" onmousedown="sendCmd('right')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('right')" ontouchend="sendCmd('stop')">►</button>
-        <div></div><button id="btn-down" class="btn" onmousedown="sendCmd('backward')" onmouseup="sendCmd('stop')" ontouchstart="sendCmd('backward')" ontouchend="sendCmd('stop')">▼</button><div></div>
+        <div></div><button id="btn-up" class="btn">▲</button><div></div>
+        <button id="btn-left" class="btn">◄</button>
+        <button id="btn-stop" class="btn btn-center" title="Dừng"></button>
+        <button id="btn-right" class="btn">►</button>
+        <div></div><button id="btn-down" class="btn">▼</button><div></div>
       </div>
       
       <div class="controls-right">
@@ -569,6 +597,31 @@ function showPage(pageId, el) {
 let cmdInterval = null;
 let currentAction = null;
 
+function updateManualUI(action) {
+  const isManual = document.getElementById('mode-manual')?.classList.contains('active');
+  if (!isManual) return;
+  const chipCtrl = document.getElementById('chip-ctrl');
+  const infoState = document.getElementById('info-state');
+  if (!chipCtrl || !infoState) return;
+
+  if (action === 'forward') {
+    chipCtrl.innerText = '▲ TIẾN';
+    infoState.innerText = 'Đang tiến ▲';
+  } else if (action === 'backward') {
+    chipCtrl.innerText = '▼ LÙI';
+    infoState.innerText = 'Đang lùi ▼';
+  } else if (action === 'left') {
+    chipCtrl.innerText = '◄ TRÁI';
+    infoState.innerText = 'Đang rẽ trái ◄';
+  } else if (action === 'right') {
+    chipCtrl.innerText = '► PHẢI';
+    infoState.innerText = 'Đang rẽ phải ►';
+  } else {
+    chipCtrl.innerText = '🎮 THỦ CÔNG';
+    infoState.innerText = 'Sẵn sàng';
+  }
+}
+
 document.querySelectorAll('.btn[id^="btn-"]').forEach(btn => {
   function startCmd(e) {
     if(e.type === 'touchstart') e.preventDefault();
@@ -578,10 +631,17 @@ document.querySelectorAll('.btn[id^="btn-"]').forEach(btn => {
     else if(id === 'btn-down') action = 'backward';
     else if(id === 'btn-left') action = 'left';
     else if(id === 'btn-right') action = 'right';
-    else if(id === 'btn-stop') { sendCmd('stop'); stopRepeating(); return; }
+    else if(id === 'btn-stop') {
+      currentAction = null;
+      sendCmd('stop');
+      stopRepeating();
+      updateManualUI(null);
+      return;
+    }
     else return;
     currentAction = action;
     sendCmd(action);
+    updateManualUI(action);
     stopRepeating();
     cmdInterval = setInterval(() => sendCmd(action), 50);
   }
@@ -590,6 +650,8 @@ document.querySelectorAll('.btn[id^="btn-"]').forEach(btn => {
     if(btn.id !== 'btn-stop') {
       stopRepeating();
       sendCmd('stop');
+      currentAction = null;
+      updateManualUI(null);
     }
   }
   // Remove old inline handlers
@@ -622,6 +684,17 @@ function setMode(mode) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode: mode })
+  }).then(() => {
+    currentAction = null;
+    if (mode === 'manual') {
+      document.getElementById('mode-manual').classList.add('active');
+      document.getElementById('mode-auto').classList.remove('active');
+      updateManualUI(null);
+    } else {
+      document.getElementById('mode-auto').classList.add('active');
+      document.getElementById('mode-manual').classList.remove('active');
+    }
+    pollStatus();
   }).catch(() => {});
 }
 
@@ -819,28 +892,43 @@ function pollStatus() {
     document.getElementById('conn-pulse').classList.add('connected');
     document.getElementById('conn-label').innerText = 'Đã kết nối';
 
-    const st = data.state || 'IDLE';
-    document.getElementById('chip-dash').innerText = st;
-    document.getElementById('chip-ctrl').innerText = st;
-    document.getElementById('s-state').innerText = st;
-    document.getElementById('info-state').innerText = st;
-
+    const isManual = (data.mode === 'manual');
     const mode = (data.mode || 'manual').toUpperCase();
     document.getElementById('s-mode').innerText = mode;
     document.getElementById('info-mode').innerText = mode;
+
+    const rawState = data.state || 'IDLE';
+
+    if (isManual) {
+      document.getElementById('mode-manual').classList.add('active');
+      document.getElementById('mode-auto').classList.remove('active');
+
+      // Khi ở chế độ Manual: loại bỏ chữ STOPPED ở góc và panel
+      let manualLabel = 'Sẵn sàng';
+      let manualChip = '🎮 THỦ CÔNG';
+      if (currentAction === 'forward') { manualLabel = 'Đang tiến ▲'; manualChip = '▲ TIẾN'; }
+      else if (currentAction === 'backward') { manualLabel = 'Đang lùi ▼'; manualChip = '▼ LÙI'; }
+      else if (currentAction === 'left') { manualLabel = 'Đang rẽ trái ◄'; manualChip = '◄ TRÁI'; }
+      else if (currentAction === 'right') { manualLabel = 'Đang rẽ phải ►'; manualChip = '► PHẢI'; }
+
+      document.getElementById('chip-dash').innerText = 'THỦ CÔNG';
+      document.getElementById('chip-ctrl').innerText = manualChip;
+      document.getElementById('s-state').innerText = 'MANUAL';
+      document.getElementById('info-state').innerText = manualLabel;
+    } else {
+      document.getElementById('mode-auto').classList.add('active');
+      document.getElementById('mode-manual').classList.remove('active');
+
+      document.getElementById('chip-dash').innerText = rawState;
+      document.getElementById('chip-ctrl').innerText = rawState;
+      document.getElementById('s-state').innerText = rawState;
+      document.getElementById('info-state').innerText = rawState;
+    }
 
     document.getElementById('s-motors').innerText = data.motors || '0 / 0';
     document.getElementById('info-motors').innerText = data.motors || '0 / 0';
     document.getElementById('s-rfid').innerText = data.rfid || '-';
     document.getElementById('info-rfid').innerText = data.rfid || '-';
-
-    if (data.mode === 'manual') {
-      document.getElementById('mode-manual').classList.add('active');
-      document.getElementById('mode-auto').classList.remove('active');
-    } else {
-      document.getElementById('mode-auto').classList.add('active');
-      document.getElementById('mode-manual').classList.remove('active');
-    }
 
     if(data.motors) {
       const parts = data.motors.split('/');
@@ -1670,12 +1758,23 @@ class WebBridgeNode(Node):
 
             if action == 'forward':
                 left = right = speed
+                if self.mode == 'manual':
+                    self.robot_state = 'FORWARD'
             elif action == 'backward':
                 left = right = -speed
+                if self.mode == 'manual':
+                    self.robot_state = 'BACKWARD'
             elif action == 'left':
                 left, right = -speed, speed
+                if self.mode == 'manual':
+                    self.robot_state = 'LEFT'
             elif action == 'right':
                 left, right = speed, -speed
+                if self.mode == 'manual':
+                    self.robot_state = 'RIGHT'
+            else:
+                if self.mode == 'manual':
+                    self.robot_state = 'MANUAL'
             # 'stop' → left=right=0
 
             msg.data = json.dumps({'left': left, 'right': right})
@@ -1689,9 +1788,11 @@ class WebBridgeNode(Node):
 
         if mode == 'auto':
             cmd.data = 'start'
+            self.robot_state = 'FOLLOWING_LINE'
             self.get_logger().info('Mode → AUTO (line following)')
         else:
             cmd.data = 'manual'
+            self.robot_state = 'MANUAL'
             self.get_logger().info('Mode → MANUAL (web control)')
             # Stop motors immediately when switching to manual
             stop_msg = String()
@@ -1707,13 +1808,16 @@ class WebBridgeNode(Node):
         """Parse robot_state JSON for dashboard display."""
         try:
             data = json.loads(msg.data)
-            self.robot_state = data.get('state', 'UNKNOWN')
+            st = data.get('state', 'UNKNOWN')
+            if self.mode != 'manual' or st == 'MANUAL':
+                self.robot_state = st
             self.last_sensors = data.get('sensors', self.last_sensors)
             motors = data.get('motors', {})
-            if motors:
+            if motors and self.mode != 'manual':
                 self.last_motors = f"{motors.get('left', 0)} / {motors.get('right', 0)}"
         except (json.JSONDecodeError, AttributeError):
-            self.robot_state = msg.data
+            if self.mode != 'manual':
+                self.robot_state = msg.data
 
     def _on_rfid(self, msg: String):
         tag = msg.data.strip().upper()
@@ -1721,21 +1825,17 @@ class WebBridgeNode(Node):
         self._recent_tags.append({'tag': tag, 'time': time.time()})
         self._recent_tags = self._recent_tags[-10:]  # Keep last 10
 
-        # Dynamic Rerouting: find active destination from _active_target or 'stop' entry in _route_table
+        # Dynamic Rerouting: chỉ kích hoạt khi đang có mục tiêu điều hướng đang chạy
         target = getattr(self, '_active_target', None)
-        if not target:
-            for k, v in self._route_table.items():
-                if v == 'stop':
-                    target = k
-                    break
-
         active_path = getattr(self, '_active_path', [])
+
         if target and tag in self._graph._nodes:
             if tag == target:
                 self._active_target = None
                 self._active_path = []
-            elif self._route_table.get(tag) == 'uturn' or tag not in active_path:
-                # Robot just hit a dead-end / uturn node or off-path node -> recalculate exact path from 'tag' to 'target'!
+                self.get_logger().info(f'🏁 ĐÃ ĐẾN ĐÍCH: {tag}')
+            elif self._route_table.get(tag) == 'uturn' or (active_path and tag not in active_path):
+                # Robot vừa chạm node quay đầu hoặc đi lệch khỏi lộ trình -> tính lại đường
                 res = self._graph.find_path_and_route(tag, target)
                 new_route = res.get('route', {})
                 if new_route:

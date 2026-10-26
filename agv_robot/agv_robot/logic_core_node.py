@@ -287,8 +287,10 @@ class LogicCoreNode(Node):
         dt = now - self._last_time
         self._last_time = now
 
-        # ── MANUAL: web_bridge controls motors, do nothing ────
+        # ── MANUAL: web_bridge controls motors, publish state & sensors only ────
         if self._state == self.MANUAL:
+            sensors = self._sensor.read()
+            self._publish_state(sensors, 0.0, 0.0)
             return
 
         sensors = self._sensor.read()
@@ -453,28 +455,34 @@ class LogicCoreNode(Node):
 
     def _on_rfid(self, msg: String):
         """Handle RFID tag — execute route action immediately."""
-        tag = msg.data
+        tag = msg.data.strip().upper()
         self._last_rfid_tag = tag
         self._last_rfid_time = time.monotonic()
         now = time.monotonic()
         self.get_logger().info(f'RFID tag: {tag} (state={self._state})')
 
-        # Cooldown: ignore RFID for a few seconds after executing an action
+        action = self._route_table.get(tag)
+
+        # ── 1. ĐẶC BIỆT: NẾU LÀ ĐÍCH ĐẾN ('stop') -> DỪNG NGAY LẬP TỨC! ──
+        # Tuyệt đối không để cooldown của ngã rẽ trước đó chặn mất lệnh dừng!
+        if action == 'stop':
+            self.get_logger().info(f'🛑 ĐÍCH ĐẾN {tag} → DỪNG XE NGAY!')
+            self._rfid_cooldown = now + 1.0
+            self._execute_route(tag)
+            return
+
+        # ── 2. Cooldown chống quét trùng lặp cho các ngã rẽ ──
         if now < self._rfid_cooldown:
-            self.get_logger().info(f'RFID cooldown active, ignoring tag')
+            self.get_logger().info(f'RFID cooldown active, ignoring tag {tag}')
             return
 
         # Execute in any auto state: FOLLOWING_LINE or AT_INTERSECTION
         if self._state in (self.FOLLOWING_LINE, self.AT_INTERSECTION):
-            action = self._route_table.get(tag)
             if action is not None:
                 # Tag has assigned action → execute immediately
                 self.get_logger().info(f'RFID EXECUTE NOW: {tag} → {action}')
-                # Set cooldown: 3s for turns, 1s for stop
-                if action in ('left', 'right', 'uturn'):
-                    self._rfid_cooldown = now + 3.0
-                elif action == 'stop':
-                    self._rfid_cooldown = now + 1.0
+                # Cooldown 1.0s vừa đủ để xe thoát khỏi bề mặt thẻ vừa rẽ
+                self._rfid_cooldown = now + 1.0
                 self._execute_route(tag)
             else:
                 # Tag not in route table → ignore (keep following line)

@@ -20,7 +20,7 @@ if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8')
 
 # Cấu hình kết nối
-HOST = sys.argv[1] if len(sys.argv) > 1 else '192.168.1.6'
+HOST = sys.argv[1] if len(sys.argv) > 1 else '192.168.111.58'
 PORT = 22
 USER = 'nckh'
 PASS = '111111'

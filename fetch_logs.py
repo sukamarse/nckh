@@ -1,6 +1,6 @@
 import paramiko, sys
 sys.stdout.reconfigure(encoding='utf-8')
-HOST = sys.argv[1] if len(sys.argv) > 1 else '192.168.1.6'
+HOST = sys.argv[1] if len(sys.argv) > 1 else '192.168.111.58'
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 ssh.connect(HOST, username='nckh', password='111111', timeout=5)
